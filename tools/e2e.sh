@@ -56,15 +56,43 @@
 # rests exactly there), with the z axis unmoved. The arrival velocity sample is corroborating.
 # SELFTEST=velocity inverts the expected sign and must FAIL. A `/tp`-zeroed arrival
 # (pre-0.2.3 behaviour) reads vx=0.0 and fails as well.
+#
+# Evidence-only sound leg (slice after 0.2.3; no package change): the teleport
+# sound `level.play_sound("elevatorid:teleport", target, SoundSource::Blocks,
+# 1.0, 1.0)` (src/support.rs) is asserted in game. Gate probe measured the
+# readout first (`ports/_shared/evidence/elevatorid-sound/probe-sound.log`):
+# `ctl state` carries neither field (both null), `ctl status` (= control_status)
+# carries `.heard` (per-event-id play counts) and `.sounds` (engine census
+# only, not countable per event). Under this leg's muted launch
+# (HORIZON_NO_AUDIO=1, --offscreen) `.heard["elevatorid:teleport"]` increments
+# exactly +1 per ride (probe: ride1 1->2, plain-floor control +0, ride2 2->3),
+# so no unmuting is needed. Assertions below are windowed deltas around the
+# existing jump/sneak rides and the plain-floor control: each ride +1 exactly,
+# the control window +0. SELFTEST=sound expects +0 on a ride and must FAIL
+# (FAIL + EXIT:1) because the sound does arrive.
+#
+# Evidence-only loot leg (slice after sound; no package change): the 16 loot tables
+# (data/elevatorid/loot_table/blocks/elevator_<colour>.json, each drops its own item x1)
+# are re-asserted in game. Gate probes measured the route first
+# (ports/_shared/evidence/elevatorid-loot/): in this leg's CREATIVE world `ctl break`
+# drops nothing for elevator or stone alike (drops:{} -- vanilla creative suppression),
+# so the leg switches to SURVIVAL with an iron pickaxe held (probe 3: elevator drops its
+# own id, picked up after stepping onto the spot; stone drops its vanilla drop
+# minecraft:cobblestone x1 -- hand-breaking stone drops {} at this pin, correct-tool gate).
+# Each colour: setblock at (8,64,-6), read the placed state back, break it, step onto the
+# spot, then assert parsed `ctl inventory` .counts[own id]==1 with the elevator total
+# cumulative exact. Stone at the same spot is the differential: cobblestone x1 and no
+# elevator change. SELFTEST=loot rotates the expected id one colour on (white expects
+# orange) and must FAIL at the first colour. Creative is restored afterwards.
 set -euo pipefail
 
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 PORT=$CLONE/ports/elevatorid
 # The control client must speak the same protocol as GAME. The campaign pin's shared pair is
-# published at `ports/_shared/bin/horizon-11cd443/` (`ports/tools/shared-bin.sh env`), so CTL
+# published at `ports/_shared/bin/horizon-7ec3f5b/` (`ports/tools/shared-bin.sh env`), so CTL
 # defaults to its `horizon-ctl`; point CTL elsewhere only at a horizon-ctl built from the same
 # Horizon revision as GAME.
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-ctl}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-7ec3f5b/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
 CONTROL_GAME=${CONTROL_GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
@@ -92,6 +120,30 @@ state_yzv() { ctl state | jq -rc '[.player.position[1], .player.velocity[0], .pl
 yaw() { ctl state | jq -r '.player.yaw'; }
 pitch() { ctl state | jq -r '.player.pitch'; }
 near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d < 0.6) }'; }
+# Teleport-sound readout (gate-measured): ctl status .heard["elevatorid:teleport"].
+teleport_heard() { ctl status | jq -r '.heard["elevatorid:teleport"] // 0'; }
+# Poll up to 20 ticks until the count exceeds $1; sets SOUND_LAST. The probe
+# measured the increment on the first ~2-tick poll, so this is a latency
+# allowance, not a search: no increment inside the window stays a loud +0.
+wait_sound_window() {
+    SOUND_LAST=$1
+    for _ in $(seq 1 20); do
+        ctl wait 1 >/dev/null
+        SOUND_LAST=$(teleport_heard)
+        [ "$SOUND_LAST" -gt "$1" ] && break
+    done
+    return 0
+}
+# assert_sound_delta <label> <baseline> <expected-delta>
+assert_sound_delta() {
+    local delta=$((SOUND_LAST - $2))
+    echo "sound @$1: baseline=$2 now=$SOUND_LAST delta=$delta expected=$3 heard_all=$(ctl status | jq -c '.heard')"
+    [ "$delta" = "$3" ] || fail "teleport sound @$1: expected delta $3, got $delta (baseline $2, now $SOUND_LAST)"
+}
+# Inventory tallies for the loot leg (ctl inventory .counts{item_id:n}; the same readout
+# craft_check.py uses). Counts land on the next ticks after a break, so callers wait first.
+inv_count() { ctl inventory | jq -r --arg id "$1" '.counts[$id] // 0'; }
+elevator_total() { ctl inventory | jq -r '[.counts // {} | to_entries[] | select(.key | startswith("elevatorid:")) | .value] | add // 0'; }
 # Two angles are the same turn when they differ by less than a degree, either spelling of the
 # wrap (-90 is 270).
 angle_near() {
@@ -137,19 +189,31 @@ echo "== launch (The End, launcher-built game carrying the mod) =="
 launch "$GAME" ElevatorE2E
 scene
 
+# SELFTEST=sound inverts the ride expectation (+0 instead of +1) and must FAIL
+# at the first ride's sound assertion: the sound does arrive, exactly once.
+sound_ride_expect=1
+[ "$SELFTEST" = sound ] && sound_ride_expect=0
+
 echo "== jump: nearest elevator above is 66 =="
+s_base=$(teleport_heard); echo "sound baseline before jump ride: $s_base"
 ctl jump
 ctl wait 10
 y=$(feet_y); echo "after jump: y=$y"
 near "$y" 67 || fail "expected y=67 after jump, got $y"
+wait_sound_window "$s_base"
+assert_sound_delta "jump ride" "$s_base" "$sound_ride_expect"
 
 echo "== sneak: down to 63 =="
+s_base=$(teleport_heard); echo "sound baseline before sneak ride: $s_base"
 ctl hold shift 0.2
 ctl wait 10
 y=$(feet_y); echo "after sneak: y=$y"
 near "$y" 64 || fail "expected y=64 after sneak, got $y"
+wait_sound_window "$s_base"
+assert_sound_delta "sneak ride" "$s_base" "$sound_ride_expect"
 
 echo "== control: plain floor, no elevator =="
+s_ctrl=$(teleport_heard); echo "sound baseline before plain-floor control: $s_ctrl"
 ctl command "execute in minecraft:the_end run tp @s 8.5 64 0.5"
 ctl wait 5
 ctl jump
@@ -160,6 +224,10 @@ ctl hold shift 0.2
 ctl wait 10
 y=$(feet_y); echo "plain-floor sneak: y=$y"
 near "$y" 64 || fail "a plain-floor sneak travelled (y=$y)"
+# Same window, no ride: the teleport sound must not increment at all (+0),
+# in SELFTEST=sound mode too (that mode already failed at the ride above).
+wait_sound_window "$s_ctrl"
+assert_sound_delta "plain-floor control (no ride)" "$s_ctrl" 0
 
 echo "== control: lone elevator has no target above =="
 ctl command "execute in minecraft:the_end run setblock 6 63 0 elevatorid:elevator_red"
@@ -373,6 +441,65 @@ ctl command "execute in minecraft:the_end run setblock 6 64 6 minecraft:air"
 ctl command "clear @s"
 ctl wait 5
 
+echo "== loot tables: every placed elevator drops its own id x1 (survival, pickaxe held) =="
+# Route measured at the gate (evidence/elevatorid-loot/probe-loot*.log): creative break
+# drops nothing at this pin, so switch to survival with an iron pickaxe in hand. The block
+# is read back before the break, the break reply (ok + block_before) is parsed, the player
+# steps onto the drop spot, and the picked-up count is read from ctl inventory .counts.
+# SELFTEST=loot expects the NEXT colour's id and must FAIL at white (orange count is 0).
+ctl command "execute in minecraft:the_end run gamemode survival @s" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl wait 3
+ctl select minecraft:iron_pickaxe >/dev/null
+ctl wait 3
+loot_colours=(white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black)
+loot_idx=0
+for colour in "${loot_colours[@]}"; do
+    own_id="elevatorid:elevator_${colour}"
+    expected_id=$own_id
+    if [ "$SELFTEST" = loot ]; then
+        expected_id="elevatorid:elevator_${loot_colours[$(( (loot_idx + 1) % 16 ))]}"
+    fi
+    ctl command "execute in minecraft:the_end run setblock 8 64 -6 $own_id" >/dev/null
+    ctl wait 3
+    placed=$(ctl block 8 64 -6 | jq -r '.state')
+    case "$placed" in *"$own_id"*) ;; *) fail "loot $colour: placed block reads back '$placed', not $own_id" ;; esac
+    ctl command "execute in minecraft:the_end run tp @s 8.5 64 -4.5" >/dev/null
+    ctl wait 3
+    reply=$(ctl break 8 64 -6 --timeout 60)
+    echo "loot $colour break: $reply"
+    [ "$(echo "$reply" | jq -r '.ok')" = true ] || fail "loot $colour: ctl break not ok: $reply"
+    case "$(echo "$reply" | jq -r '.block_before')" in *"$own_id"*) ;; *) fail "loot $colour: break block_before is not $own_id: $reply" ;; esac
+    ctl wait 10
+    ctl command "execute in minecraft:the_end run tp @s 8.5 64 -5.5" >/dev/null
+    ctl wait 10
+    got=$(inv_count "$expected_id")
+    total=$(elevator_total)
+    echo "loot $colour: counts[$expected_id]=$got elevator_total=$total cumulative_expect=$((loot_idx + 1)) counts=$(ctl inventory | jq -c '.counts')"
+    [ "$got" = 1 ] || fail "loot $colour: expected $expected_id x1 in inventory, got $got (counts=$(ctl inventory | jq -c '.counts'))"
+    [ "$total" = $((loot_idx + 1)) ] || fail "loot $colour: elevator total $total, expected cumulative $((loot_idx + 1))"
+    loot_idx=$((loot_idx + 1))
+done
+
+echo "== loot differential: stone drops its own vanilla drop (cobblestone), never an elevator =="
+ctl command "execute in minecraft:the_end run setblock 8 64 -6 minecraft:stone" >/dev/null
+ctl wait 3
+ctl command "execute in minecraft:the_end run tp @s 8.5 64 -4.5" >/dev/null
+ctl wait 3
+reply=$(ctl break 8 64 -6 --timeout 60)
+echo "loot stone break: $reply"
+ctl wait 10
+ctl command "execute in minecraft:the_end run tp @s 8.5 64 -5.5" >/dev/null
+ctl wait 10
+cobble=$(inv_count "minecraft:cobblestone")
+total=$(elevator_total)
+echo "loot stone: cobblestone=$cobble elevator_total=$total counts=$(ctl inventory | jq -c '.counts')"
+[ "$cobble" = 1 ] || fail "loot stone differential: expected minecraft:cobblestone x1 (stone's own drop), got $cobble"
+[ "$total" = 16 ] || fail "loot stone differential: elevator total changed to $total (stone must drop no elevator)"
+ctl command "execute in minecraft:the_end run gamemode creative @s" >/dev/null
+ctl command "clear @s"
+ctl wait 5
+
 if [ -n "$CONTROL_GAME" ]; then
     [ -x "$CONTROL_GAME" ] || fail "missing control game: $CONTROL_GAME"
     ctl quit >/dev/null 2>&1 || true
@@ -390,12 +517,23 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "unmodified-game landed=$landed y=$y block64=$(ctl block 0 64 0 | jq -r '.name // .block') block65=$(ctl block 0 65 0 | jq -r '.name // .block')"
     # No elevator ids exist there, so the setblocks did nothing and the jump cannot travel.
     near "$y" 64 || fail "a jump travelled without the mod (y=$y)"
+    # Unknown-id refusal, parsed: the scene's setblock of elevatorid:elevator_white at (0,63,0)
+    # was refused on the unmodded game (the cell reads back as stone floor / not an elevator),
+    # and giving the bogus id is refused too. Either accepting would mean the differential is vacuous.
+    b63=$(ctl block 0 63 0 | jq -r '.name // .block // .state')
+    echo "unknown-id refusal: control block63=$b63 (scene setblock elevatorid:elevator_white refused)"
+    case "$b63" in *elevatorid*) fail "the unmodded game accepted elevatorid:elevator_white at (0,63,0): $b63" ;; esac
+    give_reply=$(ctl give elevatorid:elevator_white 1 2>&1 || true)
+    ctl wait 5 >/dev/null
+    got_unknown=$(inv_count "elevatorid:elevator_white")
+    echo "unknown-id refusal: control give elevatorid:elevator_white -> $give_reply ; parsed inventory count=$got_unknown"
+    [ "$got_unknown" = 0 ] || fail "the unmodded game accepted give elevatorid:elevator_white (count $got_unknown)"
 fi
 
 ctl quit >/dev/null 2>&1 || true
 trap - EXIT
 sleep 1
 rm -rf "$SCRATCH" 2>/dev/null || true
-echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, 16/16 recipes crafted and consumed their inputs"
+echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator"
 [ -n "$CONTROL_GAME" ] && echo "PASS: differential on an unmodified game stayed at 64"
 echo "EXIT:0"

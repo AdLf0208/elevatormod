@@ -1,13 +1,77 @@
 # Validation
 
 Validated on Linux with the SDK nightly
-**`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** (`package_format` 6, `content_api` "0.2",
+**`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** (`package_format` 6, `content_api` "0.2",
 mixins `e59da909…`, game 26.3) on 2026-12-14, for the flat SDK package `elevatorid.hmod`
-**0.2.3** (the table below is the 0.2.2 run at `0a875da`, kept for history; the 0.2.3 ladder
+**0.2.4** (the table below is the 0.2.2 run at `0a875da`, kept for history; the 0.2.3 ladder
 is in `../_shared/evidence/elevatorid/repin-11cd443/` and the slice-4 section of `notes.md`:
 23 tests, clippy/fmt clean, two byte-identical builds, `check`/`fits` exit 0, in-game PASS
 with the arrival-motion leg — capture vx=0.15321679…, arrival vx=0.08365…, rest x=0.8964 —
-and `SELFTEST=velocity`/`1`/`look` each FAIL + `EXIT:1`). The retired `.hnmod` ladder
+and `SELFTEST=velocity`/`1`/`look` each FAIL + `EXIT:1`).
+
+**Slice 5 (evidence-only, same 0.2.3 bytes, sha256 `8719affa…57c6c579c1`): the teleport
+sound is now asserted in game.** Gate measured first (`../_shared/evidence/elevatorid-sound/sound-gate.log`
++ `probe-sound.log`): `ctl state` carries no sound fields (both null);
+`ctl status` `.heard["elevatorid:teleport"]` is the per-id counter (`.sounds` is the
+engine census only), and it increments under the leg's muted launch
+(`HORIZON_NO_AUDIO=1`): probe ride1 1→2, plain-floor control +0, ride2 2→3.
+Ladder re-run forwarded-first (test 23 passed, clippy/fmt clean, build ×2 identical,
+check exit 0; fits nightly-absent remote → local full-hash `made for`; launcher
+remote127 → local; e2e GAME-absent remote → local): PASS run
+`../_shared/evidence/elevatorid/sound/e2e-sound.log` (`PASS` + `EXIT:0`) shows jump
+ride 0→1, sneak ride 1→2, plain-floor control +0, with travel/colour/obstruction/
+arrival-look/velocity/16-recipes/differential all green same run (velocity capture
+vx=0.15321679420937218; arrival/rest samples inside slice-4 bands — see notes slice-5
+variance note); `SELFTEST=sound` FAIL + `EXIT:1` (`../_shared/evidence/elevatorid/sound/e2e-selftest-sound.log`).
+`verify-sdk-package.py elevatorid` 1/1 EXIT:0. No `src/` change, no bump, nothing
+published (0.2.3 already published).
+
+**Slice 6 (evidence-only, same 0.2.3 bytes, sha256 `8719affa…57c6c579c1`): the 16 loot
+tables are re-asserted in game.** Gate measured first
+(`../_shared/evidence/elevatorid-loot/loot-gate.log` + `probe-loot{,2,3}.log`): all 16
+package loot tables drop their own block item ×1 (re-measured fresh on adoption:
+package == tree, 16 distinct drops, no defect); in the leg's creative world `ctl break`
+drops nothing (creative suppression), so the harness route is survival with an iron
+pickaxe held in The End (probe 3), and stone's own vanilla drop is
+`minecraft:cobblestone` ×1 (hand-breaking stone drops `{}` — correct-tool gate).
+Ladder re-run forwarded-first (test 23 passed, clippy/fmt clean, build ×2 identical,
+check exit 0; fits remote exit 2 → local full-hash `made for`; launcher remote127 →
+local; e2e GAME-absent remote → local): PASS run
+`../_shared/evidence/elevatorid/loot/e2e-loot.log` (`PASS` + `EXIT:0`) shows all 16
+colours placed in The End and broken one by one, each `drops:{own id:1}` with parsed
+`ctl inventory .counts[own]==1` and cumulative elevator totals 1–16, stone differential
+cobblestone ×1 (elevator total stays 16), and travel/colour/obstruction/arrival-look/
+sound (+1/+1/+0)/velocity (capture vx=0.1532167942105397, arrival 0.08365135562366775,
+rest x=0.8964 — byte-identical to slice 4 this run; timing variance per slices 4–5
+stands)/16-recipes/differential all green same run; `SELFTEST=loot` FAIL + `EXIT:1`
+(white expects orange, got 0). `verify-sdk-package.py elevatorid` 1/1 EXIT:0. No
+`src/`/`data/` change, no bump, nothing published (0.2.3 already published). This
+completion was adopted from a predecessor session (gate/probes/ladder/harness on disk,
+re-verified); the launcher build, forwarded e2e attempt, PASS and SELFTEST legs were
+re-run fresh.
+
+**Slice 7 (0.2.4, pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19`): recut + full re-proof.**
+Package **0.2.4, 140,827 B, sha256 `eca324071d0ea4710fb4888e013c5acb363c4bafd7ce06d393c6d0d82a28a121`,
+197 entries** (frozen 0.2.3 was 140,827 B `8719affa…57c6c579c1` at `11cd443`). Repin audit
+first (`../_shared/evidence/elevatorid/repin-7ec3f5b/repin-audit.log`): all 116 frozen
+`uses.json` entries present with identical hashes at `7ec3f5b`, 0 removals in every
+surface section, enumerated breaking subset (`entity_inside`, `living_breathe`,
+`server_list_ping`, `SceneBlock.light`, `SpecialModelPart.item_transform`,
+`GeneralEntityCategory`) untouched, `type:Block`'s new `scaffolding_collision` field
+the only indirect exposure (default false, `Block::new` identical) — no source change,
+`runtime.rs`/`support.rs` hashes unchanged. Ladder forwarded-first (test 23 passed,
+clippy/fmt clean; builds ×2 byte-identical plus a forwarded third build identical;
+check/fits forwarded exit 0; the first two builds were scoped-local for the exact
+step after logged forwarded failures on the then-stale cargo-horizon-mod, since
+rebuilt on both machines). Game via pin-built launcher direct native-build
+(`native-7ec3f5b-9e3ffdf6ee4e`; released launcher 0.2.109 refuses the SDK `calls`
+asset, exit 10 logged): PASS run `../_shared/evidence/elevatorid/repin-7ec3f5b/e2e-pass.log`
+(`PASS` + `EXIT:0`) re-proves travel/colour/obstruction/arrival-look, sound +1/+1/+0,
+velocity (capture vx=0.1532167942105397, arrival vx=0.0836843069034976, rest
+x=0.7060531690597621 z=0.5, inside slice-4 bands), 16/16 recipes, 16/16 loot (parsed
+inventory, stone differential cobblestone), unknown-id refusal parsed on the control
+game, and the unmodified differential; `SELFTEST=loot` and `SELFTEST=sound` each
+FAIL + `EXIT:1`. The retired `.hnmod` ladder
 (`tools/horizon.py stage/check/test`) belongs to the
 previous format and is no longer run; its evidence is in
 `../_shared/evidence/elevatorid/retired-hnmod-0.1.0/` and the old logs.

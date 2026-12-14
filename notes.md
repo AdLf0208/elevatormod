@@ -3,8 +3,8 @@
 Ported from **ElevatorMod 1.21.1-1.11.4** (`VsnGamer/ElevatorMod`, MIT) for
 Minecraft Java 1.21.1 NeoForge. Local-only port.
 
-Status: `ported-partial` — **0.2.3, one flat SDK package** (mod API 0.2, pin
-`11cd443`), migrated 2026-11-18 from the retired `.hnmod` container; see
+Status: `ported-partial` — **0.2.4, one flat SDK package** (mod API 0.2, pin
+`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`), migrated 2026-11-18 from the retired `.hnmod` container; see
 [`## Migration to the SDK format`](#migration-to-the-sdk-format-020-2026-11-18),
 the 0.2.2 slice at the end ([`## Slice 3 — the arrival view`](#slice-3--the-arrival-view-directional-elevators-022-2026-11-21))
 and the 0.2.3 recut + arrival-motion slice after it.
@@ -16,7 +16,10 @@ transport is the pin's native player teleport; slice 3 (`0a875da`): the
 turns you and levels the pitch), plus a real in-game craft of all 16 recipes;
 slice 4 (`11cd443`, 0.2.3): recut at the new pin and the arrival motion — the
 horizontal velocity is kept and the vertical stopped (`PlayerRef::set_velocity`),
-and the teleport sound is played at the target.
+and the teleport sound is played at the target; slice 5 (evidence-only, same
+0.2.3 bytes): that sound is now asserted in game via `ctl status` `.heard`;
+slice 6 (evidence-only, same 0.2.3 bytes): the 16 loot tables re-asserted in game;
+slice 7 (0.2.4): recut at pin `7ec3f5b` and the full in-game PASS line re-proven on the new bytes.
 Out of scope: camouflage, options GUI, the arrow overlay, XP, particles,
 mob spawning, config file.
 The package **is** run in game since 0.2.1 (`horizon-launcher native-build`,
@@ -1237,3 +1240,413 @@ increment and failing. First step of that slice is measuring which reply field c
 mod-emitted, non-`minecraft:` sound at `11cd443` (gate before asserting, as here).
 
 Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 5 — teleport sound asserted in game (evidence-only, 2026-12-14)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. This slice closes
+slice 4's gap 1 (**teleport sound, asserted**). It is **evidence/harness only**: no
+`src/` change, no version bump — the package stays **0.2.3, 140,827 B, sha256
+`8719affaaef4af344180f96f6ea2f7d5ff1350d706e0d0ac69c14e57c6c579c1`**, pin
+`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + mixins `e59da909…`. (0.2.3 was already
+published; nothing is published by this slice.)
+
+### Gate first (measured, logged before any harness edit)
+
+Full log: `../_shared/evidence/elevatorid-sound/sound-gate.log`; probe:
+`../_shared/evidence/elevatorid-sound/probe-sound.log` (`EXIT:0`).
+
+- Own call site re-cited (`src/support.rs:159-170`): on a successful
+  `teleport_to`, `level.play_sound(host, "elevatorid:teleport", target_block_pos,
+  SoundSource::Blocks, 1.0, 1.0)` — one call per ride, at the target.
+- Field measured in a fresh probe (not assumed): **`ctl state` carries neither
+  field** (probe prints `{"heard":null,"sounds":null}` for it); **`ctl status`**
+  (`control_status()`, pin `control.rs:1784/1835`) carries `.heard`
+  (per-event-id play counts, `BTreeMap<String,u32>`) and `.sounds` (engine
+  census only: channels/decoded/events/instances — flickered 0↔1, not a play
+  count). The countable field is **`.heard["elevatorid:teleport"]`, per-id**.
+- Muted leg measured: under the e2e leg's exact launch (`HORIZON_NO_AUDIO=1`,
+  `--offscreen`) the count increments — vanilla positional `playsound` harp
+  +1, direct mod-namespace `playsound elevatorid:teleport` +1, ride 1 (jump)
+  1→2, plain-floor non-ride window +0, ride 2 (jump) 2→3, each visible on the
+  first ~2-tick poll. **No unmuting needed.**
+- Forwarding log for the probe step: forwarded first (BUILD_LOCAL unset) →
+  remote exit 127 (evidence script path absent from the remote port mirror);
+  scoped-local retry for that exact step then measured the above.
+
+### In game (the leg, same 0.2.3 bytes)
+
+`tools/e2e.sh` gained windowed sound assertions around the existing rides
+(baseline → ride → poll ≤20 ticks → exact delta), no other phase changed:
+
+```
+sound baseline before jump ride: 0
+sound @jump ride: baseline=0 now=1 delta=1 expected=1
+sound baseline before sneak ride: 1
+sound @sneak ride: baseline=1 now=2 delta=1 expected=1
+sound @plain-floor control (no ride): baseline=2 now=2 delta=0 expected=0
+```
+
+PASS run (`../_shared/evidence/elevatorid/sound/e2e-sound.log`, `PASS` + `EXIT:0`,
+incl. unmodified-game differential): travel / colour / obstruction / arrival-look /
+16/16 recipes all green in the same run, and the velocity leg green under slice 4's
+unchanged oracle bands — capture vx=`0.15321679420937218` (slice 4's steady oracle
+`0.15321679421027024`, same value to ~1e-12), arrival sample vx=`0.041579390755938035`,
+rest x=`0.7128211044015124` z=`0.5`. **Honest variance note:** the arrival/rest
+*samples* are not byte-identical to slice 4's (`0.08365…` / `0.8964…`) — the
+sneak-press executed one ground-friction tick later under load, exactly the
+poll-latency variance slice 4 documented for the arrival sample; both samples sit
+inside slice 4's asserted bands (rest [0.62, 0.95], arrival vx > 0.01) and the
+harness oracle code is untouched.
+
+Fail-capability: `SELFTEST=sound` expects delta 0 on the jump ride and fails at
+that assertion (`FAIL: teleport sound @jump ride: expected delta 0, got 1` +
+`EXIT:1`, `../_shared/evidence/elevatorid/sound/e2e-selftest-sound.log`).
+
+### Coverage (delta from slice 4)
+
+| family | status |
+|---|---|
+| teleport sound at the target (`elevatorid:teleport`, BLOCKS) | `tested` — `ctl status` `.heard["elevatorid:teleport"]` +1 exactly per ride (jump and sneak), +0 on the plain-floor control, same muted leg as the harness; `SELFTEST=sound` fails on the inverted expectation. Gap 1 resolved. |
+| everything slice 4 tested (travel, colour, obstruction, arrival view, arrival motion, 16 recipes) | `tested` — same PASS run, same 0.2.3 bytes (see the velocity variance note above) |
+
+### Ladder (build-slots; `BUILD_LOCAL` unset forwarded first per step)
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests | forwarded | **23 passed**, `EXIT:0` | `sound/sdk-test.log` |
+| clippy / fmt | forwarded | exit 0, 0 warnings / no diff | `sound/sdk-clippy.log`, `sound/sdk-fmt.log` |
+| package build ×2 | forwarded | byte-identical, delivered sha unchanged | `sound/sdk-build*.log` |
+| registry check | forwarded | `0.2.3 … 140,827 B, EXIT:0` | `sound/sdk-check.log` |
+| fits | forwarded **failed** (`--build nightly`, exit 2: remote nightly SDK unusable/no channel) → scoped-local exact step, full pin hash | `11cd443  made for`, `EXIT:0` | `sound/sdk-fits-forwarded.log`, `sound/sdk-fits.log` |
+| verify package | local checker (top-level `sdk-*.log` refreshed from `sound/`) | `1/1 package(s) verified`, 23 tests line, `EXIT:0` | — |
+| game build | forwarded **failed** (exit 127, relative path in remote mirror) → scoped-local exact step | `Compiling elevatorid (1 of 1)`, `native-11cd443-f68968bb473f` (same id as slice 4) | `sound/launcher-build*.log` |
+| e2e PASS | forwarded **failed** (launcher `GAME` absent remotely, `EXIT:1`) → scoped-local exact step | **PASS + `EXIT:0`** (sound leg + all prior legs, differential green) | `sound/e2e-sound.log` |
+| e2e selftest | scoped-local (same step route) | `SELFTEST=sound` **FAIL + `EXIT:1`** at the jump-ride sound assertion | `sound/e2e-selftest-sound.log` |
+| log / slice gates | local | `check-e2e-logs.py elevatorid --strict` and `check-slice.py elevatorid --strict` exit 0 (see slice report) | — |
+
+Artifact unchanged: `ports/elevatorid/elevatorid.hmod`, **0.2.3**, **140,827 B**, sha256
+`8719affa…57c6c579c1`, 197 entries. `src/support.rs` sha `3844235f…` (tree == package),
+`src/runtime.rs` `ee6aa4ed…` untouched. **Publishable: no** — evidence-only slice, the
+0.2.3 bytes are already published (PR #2116); no defect was found (the sound call was
+present and correct all along, only unasserted).
+
+### Gaps left after this slice
+
+1. **Arrow overlay / `show_arrow`** — client renderer.
+2. **Camouflage + options GUI** — block entity + menu (a `machines`/`client` half).
+3. **Config file** — switches remain constants (no SDK config-dir API measured at this pin).
+4. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not
+   expressed); fall-distance reset on arrival still not separately asserted.
+5. **Loot tables re-asserted only on the retired bundle** (slice 3 coverage note) —
+   not yet re-proven on these bytes.
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-assert the 16 loot tables in game on the 0.2.3 bytes.** Gap line: above, gap 5
+(slice 3's coverage note: block drops verified in the 0.1.0 ladder, not re-run since).
+Fits the `logic` tier (content already carried; only the harness readout is new, as in
+this slice). Concrete assertion: in The End scene, break each of several placed
+elevators (all 16 colours in turn) with `ctl`/setblock-break and assert the dropped
+item id+count (block drops itself, 1) in the player inventory/air via `ctl inventory`,
+with a stone-break differential that drops stone instead; `SELFTEST=loot` inverts the
+expected id and must FAIL (`EXIT:1`).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 6 — 16 loot tables re-asserted in game (evidence-only, 2026-12-14)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. This slice closes
+slice 5's gap 5 (**loot tables re-asserted only on the retired bundle**). It is
+**evidence/harness only**: no `src/` or `data/` change, no version bump — the package stays
+**0.2.3, 140,827 B, sha256 `8719affaaef4af344180f96f6ea2f7d5ff1350d706e0d0ac69c14e57c6c579c1`,
+197 entries**, pin `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + mixins `e59da909…`
+(0.2.3 was already published, PR #2116; nothing is published by this slice. The campaign pin
+moved to `7ec3f5b` during this slice; the ruling is that in-flight `11cd443` slices finish as
+briefed, so this slice stays at `11cd443`.)
+
+**Adoption provenance (provider-outage respawn):** the predecessor's gate, three probes, ladder
+logs and the harness loot leg were adopted from disk after re-verification, not redone:
+`../_shared/evidence/elevatorid-loot/loot-gate.log` + `probe-loot{,2,3}.log` (all `EXIT:0`),
+`../_shared/evidence/elevatorid/loot/sdk-*.log`, and the loot leg in `tools/e2e.sh`
+(byte-checked with `bash -n` and read in full before running). The gate's Part 1 was
+re-measured fresh by the adopting agent (below). Redone fresh: the Part-1 re-measure, the
+local launcher build, the forwarded e2e attempt, the PASS leg, `SELFTEST=loot`, and the gates.
+
+### Gate first (measured, logged before any harness edit)
+
+Full log: `../_shared/evidence/elevatorid-loot/loot-gate.log`; probes:
+`probe-loot.log` (creative), `probe-loot2.log` (creative-destroy + survival hand break),
+`probe-loot3.log` (survival + held iron pickaxe), each `EXIT:0`. Slot status first:
+**no elevatorid orphan lease** (5/5 slots held by other ports; no elevatorid process running),
+so no leg was duplicated.
+
+- **Part 1 — 16 loot tables + colour ids from package content (re-measured fresh):** the 16
+  files `data/elevatorid/loot_table/blocks/elevator_<colour>.json` inside `elevatorid.hmod`
+  each read `{"pools":[{"condition":{"type":"minecraft:survives_explosion"},
+  "entries":[{"name":"elevatorid:elevator_<colour>","type":"minecraft:item"}],
+  "rolls":1}],"type":"minecraft:block"}` — every table drops its **own** block item ×1
+  (16 distinct drops), and all 16 package entries are byte-identical to the tree files.
+  Colour order used by the harness: white orange magenta light_blue yellow lime pink gray
+  light_gray cyan purple blue brown green red black. **No table mismatches its own-id drop —
+  no defect, no stop.**
+- **Part 2 — End rig + break/inventory route (probes):** the rig is the existing e2e scene
+  (The End, stone floor y63, ambient entities killed — item-drop scenarios belong in an empty
+  level). Measured: in this leg's **creative** world `ctl break` drops **nothing** for an
+  elevator or for stone (`drops:{}`, inventory stays `{}` after wait / tp-onto-spot /
+  collect) — vanilla creative suppression, so the creative route cannot prove loot. The
+  working route is **survival with an iron pickaxe held**: elevator drops its own id ×1
+  (probe 3: lime `drops:{elevatorid:elevator_lime:1}`, picked up after stepping onto the
+  spot) and stone drops its vanilla drop **`minecraft:cobblestone` ×1** (hand-breaking stone
+  in survival drops `{}` at this pin — the correct-tool gate). The brief's "stone-break
+  differential drops stone" is therefore asserted honestly as cobblestone ×1 with the
+  elevator total unchanged: stone never drops an elevator.
+
+### In game (the leg, same 0.2.3 bytes)
+
+`tools/e2e.sh` loot leg (predecessor-written, adopted unchanged by this agent): after the
+recipe phase, switch to survival, give+select an iron pickaxe; per colour setblock at
+(8,64,-6), read the placed state back, `ctl break --timeout 60`, wait, step onto the drop
+spot, assert parsed `ctl inventory .counts[own id]==1` and the elevator total cumulative
+exact; then stone at the same spot; restore creative + clear. PASS run
+(`../_shared/evidence/elevatorid/loot/e2e-loot.log`, `PASS` + `EXIT:0`, incl. unmodified-game
+differential) — each break reply carried `drops:{own id:1}` and `block_before` the placed
+elevator; parsed inventory counts per colour (cumulative elevator total):
+
+| colour | counts[own] | elevator_total |
+|---|---|---:|
+| white | 1 | 1 |
+| orange | 1 | 2 |
+| magenta | 1 | 3 |
+| light_blue | 1 | 4 |
+| yellow | 1 | 5 |
+| lime | 1 | 6 |
+| pink | 1 | 7 |
+| gray | 1 | 8 |
+| light_gray | 1 | 9 |
+| cyan | 1 | 10 |
+| purple | 1 | 11 |
+| blue | 1 | 12 |
+| brown | 1 | 13 |
+| green | 1 | 14 |
+| red | 1 | 15 |
+| black | 1 | 16 |
+
+Stone differential same run: break reply `drops:{minecraft:cobblestone:1}`,
+`loot stone: cobblestone=1 elevator_total=16` — no elevator dropped. Travel / colour /
+obstruction / arrival-look / **sound** (jump 0→1, sneak 1→2, plain-floor control +0) /
+**16/16 recipes** all green in the same run. Velocity leg same run: capture
+vx=`0.1532167942105397` (slice-4 steady oracle `0.15321679421027024`, same to ~3e-13),
+arrival vx=`0.08365135562366775`, rest x=`0.8963939881791302` z=`0.5` — arrival and rest are
+byte-identical to slice 4's samples this run. **Variance note (unchanged from slices 4–5):**
+the arrival/rest samples are timing-dependent under load (slice 5 measured arrival
+0.04157…/rest 0.7128… inside the same bands); the asserted bands are slice 4's and the
+harness velocity code is untouched by this slice.
+
+Fail-capability: `SELFTEST=loot` rotates the expected id one colour on (white expects
+orange) and fails at the first colour (`FAIL: loot white: expected
+elevatorid:elevator_orange x1 in inventory, got 0 (counts={"elevatorid:elevator_white":1,…})`
++ `EXIT:1`, `../_shared/evidence/elevatorid/loot/e2e-selftest-loot.log`).
+
+Attempt logs kept honestly: `e2e-loot-attempt1-127.log` (adopting agent's first local
+invocation used a relative script path — `tools/e2e.sh: No such file or directory`,
+`EXIT:127`) and `e2e-loot-attempt2-wronggame.log` (`launcher-game.sh env` had flipped to the
+new `7ec3f5b` pin mid-session and exported no game, so the leg ran the default mod-less game
+and failed at the first jump, `EXIT:1`); the re-runs pinned `HORIZON_SDK_PIN_SHORT=11cd443`
+for the env exports. Neither attempt is evidence for the loot claim.
+
+### Coverage (delta from slice 5)
+
+| family | status |
+|---|---|
+| 16 loot tables (block drops itself ×1) | `tested` — all 16 colours placed in The End and broken one by one (survival, pickaxe held); each break reply `drops:{own id:1}` and parsed `ctl inventory .counts[own]==1` with cumulative totals 1–16; stone differential drops `minecraft:cobblestone` ×1, elevator total stays 16; `SELFTEST=loot` fails on the rotated expectation. Slice-5 gap 5 resolved. |
+| everything slices 4–5 tested (travel, colour, obstruction, arrival view, arrival motion, teleport sound, 16 recipes) | `tested` — same PASS run, same 0.2.3 bytes (see the velocity variance note above) |
+
+### Ladder (build-slots; `BUILD_LOCAL` unset forwarded first per step)
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests | forwarded (adopted) | **23 passed**, `EXIT:0` | `loot/sdk-test.log` |
+| clippy / fmt | forwarded (adopted) | exit 0, 0 warnings / no diff | `loot/sdk-clippy.log`, `loot/sdk-fmt.log` |
+| package build ×2 | forwarded (adopted) | byte-identical, delivered sha unchanged | `loot/sdk-build.log`, `loot/sdk-build-second.log` |
+| registry check | forwarded (adopted) | `0.2.3 … 140,827 B, EXIT:0` | `loot/sdk-check.log` |
+| fits | forwarded **failed** (exit 2, `unknown asset kind "calls"` on the remote channel) → scoped-local exact step, full pin hash | `11cd443  made for`, `EXIT:0` | `loot/sdk-fits-forwarded.log`, `loot/sdk-fits.log` |
+| verify package | local checker (top-level `sdk-*.log` refreshed from `loot/`) | `1/1 package(s) verified`, 23 tests line, `EXIT:0` | — |
+| game build | forwarded **failed** (exit 127, relative path in remote mirror; adopted) → scoped-local exact step | `Compiling elevatorid (1 of 1)`, `native-11cd443-f68968bb473f` (same id as slices 4–5) | `loot/launcher-build-forwarded.log`, `loot/launcher-build.log` |
+| e2e PASS | forwarded **failed** (launcher `GAME` absent remotely, `EXIT:1`) → scoped-local exact step | **PASS + `EXIT:0`** (loot leg + all prior legs, differential green) | `loot/e2e-loot.log`, `loot/e2e-forwarded.log` |
+| e2e selftest | scoped-local (same step route) | `SELFTEST=loot` **FAIL + `EXIT:1`** at the white/orange inversion | `loot/e2e-selftest-loot.log` |
+| log / slice gates | local | `check-e2e-logs.py elevatorid --strict` and `check-slice.py elevatorid --strict` exit 0 (see slice report) | — |
+
+Artifact unchanged: `ports/elevatorid/elevatorid.hmod`, **0.2.3**, **140,827 B**, sha256
+`8719affa…57c6c579c1`, 197 entries (`verify-sdk-package.py` re-measured after the legs:
+package matches the tree, `runtime.rs` ee6aa4ed… and `support.rs` 3844235f… inside the
+package equal the tree). **Publishable: no** — evidence-only slice, the 0.2.3 bytes are
+already published (PR #2116); no defect was found (every table drops its own id, as carried).
+
+### Gaps left after this slice
+
+1. **Arrow overlay / `show_arrow`** — client renderer.
+2. **Camouflage + options GUI** — block entity + menu (a `machines`/`client` half).
+3. **Config file** — switches remain constants (no SDK config-dir API measured at this pin).
+4. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not
+   expressed); fall-distance reset on arrival still not separately asserted.
+5. **No logger** (no logger in the SDK).
+6. **Pin**: this package still names `11cd443`; the campaign pin is now `7ec3f5b` and all
+   `11cd443` packages are frozen until re-cut (owner ruling 2026-12-14).
+
+### Next slice
+
+**Re-cut at the new campaign pin `7ec3f5b`.** Gap line: above, gap 6 (the 2026-12-14 pin
+ruling: in-flight `11cd443` slices finish as briefed — this one has — and all future slices
+build `7ec3f5b`; every package naming `11cd443` is frozen until re-cut). Fits the `logic`
+tier (same content and code; the work is the pin identity plus re-proof). Concrete
+assertion: repin-audit the package's `uses.json` surfaces against `7ec3f5b`, bump, rebuild
+byte-identical ×2, then the full in-game PASS line on the new bytes — travel/colour/
+obstruction/arrival-look/velocity/sound/16 recipes/**16 loot** — with `SELFTEST=loot` and
+`SELFTEST=sound` each failing `EXIT:1` on the new build.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 7 — recut at 7ec3f5b + full re-proof (0.2.4, 2026-12-14)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. This slice closes
+slice 6's gap 6 (**pin**: package still named `11cd443`, frozen until re-cut at `7ec3f5b`).
+Repin adoption state at start: `var/migration/repin-execution-7ec3f5b.md` was absent at
+first read and landed mid-slice (its §4 records the launcher-0.2.109 `calls` refusal);
+local pin checkout `ports/_shared/pins/horizon-7ec3f5b`, SDK `ports/_shared/sdk/7ec3f5b`
+and launcher 0.2.109 verified directly instead of stopping. Slot status first: 5/5 local
+slots held by other ports, **no elevatorid orphan lease**; queue later measured at
+5/5 running with 9–16 waiting (placement decisions below name it).
+
+### Repin audit first (measured, logged before any edit)
+
+Full log: `../_shared/evidence/elevatorid/repin-7ec3f5b/repin-audit.log` (`EXIT:0`),
+comparing every entry of the frozen 0.2.3 `uses.json` (116 entries, made_for `11cd443`)
+against both surface.json files, plus api-source greps at `7ec3f5b`.
+
+- **Section census** (`11cd443` → `7ec3f5b`): hooks 819→854, handles 1,930→2,031,
+  types 1,834→1,934, traits 231→244, functions 68→70; **0 removals in every section**.
+- **Per-entry verdicts: all 116 present with identical hashes** at `7ec3f5b`
+  (capability, handles, hooks+fields, macro, methods, parts, traits, types+fields).
+  Trait payloads differ only additively (Hooks +33 methods; Host/ServerHost supertrait
+  additions): 0 methods removed, 0 surviving signatures changed for every trait used.
+- **Enumerated breaking subset — touched: none directly.** `entity_inside` (side
+  server→both), `living_breathe` (+air), `server_list_ping` (+address, v2),
+  `SceneBlock.light`, `SpecialModelPart.item_transform`, `GeneralEntityCategory`
+  variants: no uses hits. Indirect: `type:Block` gains `scaffolding_collision`
+  (default false, `Block::new` signature and hash identical) via the content blocks
+  declaration — rebuild+compile is the proof, and it passed with **no source change**.
+- **Verdict: runtime carry-over, no glue adaptation.** `src/runtime.rs` untouched
+  (sha256 `ee6aa4ed…3025`), `src/support.rs` untouched (`3844235f…`). Manifest flip
+  recorded: `horizon-mod.toml` + `Cargo.toml` version 0.2.3 → **0.2.4** (verified
+  unused; 0.2.3 is published) and `[native] horizon` `11cd443…` → `7ec3f5b…`.
+  Stale `.horizon/sdk` (11cd443) deleted so the tool fetched `7ec3f5b`.
+
+Tooling deviation, recorded honestly: the first two package builds ran scoped-local
+with a locally built `cargo-horizon-mod` (from the pin, into this port's `target/`)
+because **both machines' installed tool predated the `calls` asset kind** (forwarded
+build failed `unknown asset kind "calls"`; forwarded test failed missing SDK).
+The orchestrator rebuilt the tool on both machines mid-slice; the third build,
+`check` and `fits` then ran **forwarded with the bare tool** and produced the same
+bytes. The per-port tool copies were deleted (`target/` is disposable); the
+campaign pinbuilt-launcher/tool route supersedes them.
+
+### In game (full line, new bytes)
+
+Game built by a launcher compiled from the pin (`native-7ec3f5b-9e3ffdf6ee4e`,
+`Compiling elevatorid (1 of 1)`): the released launcher 0.2.109 refuses the SDK
+`calls` asset (exit 10, twice, logged — the campaign-wide skew in
+`var/migration/repin-execution-7ec3f5b.md` §4), the remote launcher build failed on
+the not-yet-7ec3f5b Nightly cache (exit 7), and a pin-built `horizon-launcher`
+direct `native-build` (replicating `launcher-game.sh`'s env; its `native-mods.json`
+record shows horizon `7ec3f5b…`, mods=[elevatorid 0.2.4], left_out=[]) produced the
+export. Forwarded e2e failed GAME-absent remotely (logged); the `--offscreen` leg
+stays local by design.
+
+PASS run (`../_shared/evidence/elevatorid/repin-7ec3f5b/e2e-pass.log`, `PASS` +
+`EXIT:0`, incl. unmodified-game differential): travel / colour / obstruction /
+arrival-look green; **sound** jump 0→1, sneak 1→2, plain-floor control +0
+(`ctl status .heard`); **velocity** capture vx=0.1532167942105397, arrival
+vx=0.0836843069034976, rest x=0.7060531690597621 z=0.5 — inside slice 4's bands
+(rest [0.62, 0.95], arrival vx > 0.01; timing variance as slices 4–6: samples
+0.08365/0.8964, 0.04157/0.7128, 0.7061 recorded across runs, oracle logic untouched);
+**16/16 recipes** crafted and consumed; **16/16 loot** each colour own id ×1
+(survival pickaxe, parsed `ctl inventory`, cumulative 1–16), stone differential
+cobblestone ×1 with elevator total 16; **unknown-id refusal parsed** on the control
+game: setblock of `elevatorid:elevator_white` refused (cell reads `minecraft:stone`)
+and `ctl give elevatorid:elevator_white` answered `{"error":"unknown item …"}` with
+parsed inventory count 0.
+- `SELFTEST=loot` → FAIL + `EXIT:1` at white (expects orange, got 0).
+- `SELFTEST=sound` → FAIL + `EXIT:1` at the jump ride (expected delta 0, got 1).
+
+### Coverage (delta from slice 6)
+
+| family | status |
+|---|---|
+| recut at `7ec3f5b` (pin identity + re-proof) | `tested` — audit logged (116/116 identical, breaking subset untouched), 0.2.4 rebuilt byte-identical ×2 (+ forwarded third build identical), full PASS line on new bytes |
+| everything slices 3–6 tested (travel, colour, obstruction, arrival view, arrival motion, teleport sound, 16 recipes, 16 loot) | `tested` — same PASS run on 0.2.4 bytes, plus parsed unknown-id refusal on the control game |
+| camouflage, options GUI, arrow overlay/`show_arrow`, XP, mob spawning, config file | `not ported` — unchanged gaps below |
+
+### Ladder (build-slots; forwarded first per step, queue named)
+
+Queue at decisions: local 5/5 running, 9–16 waiting (compile steps forwarded);
+remaining package steps after the mid-slice tool fix all forwarded bare.
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests (first) | forwarded **failed** (SDK absent remotely, exact step) | — | `sdk-test-forwarded1.log` (in `../_shared/evidence/elevatorid-recut7ec3f5b/`) |
+| package build 1–2 | forwarded **failed** (`unknown asset kind "calls"`, stale tool both machines) → scoped-local exact step, pin-built tool in port target | `SDK 7ec3f5b … Built`, **byte-identical ×2** | `sdk-build-local.log`, `sdk-build-second.log` |
+| tests | forwarded | **23 passed**, `EXIT:0` | `sdk-test.log` |
+| clippy / fmt | forwarded | exit 0, 0 warnings / no diff | `sdk-clippy.log`, `sdk-fmt.log` |
+| package build 3 | forwarded (bare tool, post-fix) | byte-identical, same sha | `sdk-build-forwarded.log` |
+| check | forwarded | `0.2.4 (native-mod, native-1/7ec3f5b…/e59da90…, for 26.3)`, 140,827 B, `EXIT:0` | `sdk-check.log` |
+| fits | forwarded full hash | `7ec3f5b  made for`, `EXIT:0` | `sdk-fits.log` |
+| verify package | local checker | see slice report | — |
+| launcher (game) build | forwarded **failed** (exit 7/127) → scoped-local exit 10 (released launcher predates `calls`) → pin-built launcher direct `native-build` | `native-7ec3f5b-9e3ffdf6ee4e`, `Compiling elevatorid (1 of 1)` | `launcher-*.log` |
+| e2e PASS | forwarded **failed** (GAME absent remotely) → local (`--offscreen` leg) | **PASS + `EXIT:0`** full line incl. unknown-id refusal | `e2e-pass.log` |
+| e2e selftests | local (same route) | `SELFTEST=loot` / `SELFTEST=sound` each **FAIL + `EXIT:1`** | `e2e-selftest-loot.log`, `e2e-selftest-sound.log` |
+| log / slice gates | local | see slice report | — |
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.4**, **140,827 B**, sha256
+`eca324071d0ea4710fb4888e013c5acb363c4bafd7ce06d393c6d0d82a28a121`, **197 entries**,
+no `Cargo.lock`. Frozen predecessor: 0.2.3, 140,827 B, sha256 `8719affa…57c6c579c1`
+at `11cd443`. Same byte size (pin+version strings only). **Publishable: yes** as an
+Update (ours on main, kind native-mod) — not published by this slice; the
+orchestrator appends the registry record. Changelog 0.2.4: recut at pin
+7ec3f5b46c2cd06bff377e8080bffef3e7edff19 (launcher 0.2.109); no behaviour change —
+travel, arrival view/motion, teleport sound, 16 recipes and 16 loot tables
+re-proven in game on the new bytes (full PASS line, velocity capture
+vx=0.15321679…, sound +1 per ride, unknown-id refusal on the unmodded control).
+
+### Gaps left after this slice
+
+1. **Arrow overlay / `show_arrow`** — client renderer.
+2. **Camouflage + options GUI** — block entity + menu (a `machines`/`client` half).
+3. **Config file** — switches remain constants (no SDK config-dir API measured at this pin).
+4. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not
+   expressed); fall-distance reset on arrival still not separately asserted.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Arrow overlay (`show_arrow`) or camouflage?** Gap line: above, gaps 1–2 (the
+remaining slice-3 non-carried families). Fits the `logic` tier only if the half
+chosen stays server-visible behaviour; the arrow is a client renderer (deep/client
+half — state it in the brief) and camouflage is a `machines` half (block entity +
+menu). Concrete assertion for camouflage first: right-click an elevator holding a
+solid block, assert the placed elevator adopts that block's appearance (parsed
+`ctl block` state/screenshot compared) while travel still works, with a stone-block
+differential and `SELFTEST=camo` inverting the expected appearance. If the client
+half is preferred instead, the arrow assertion is a screenshot diff at
+`--offscreen` with `show_arrow=true` vs `false` on the same placed block.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
