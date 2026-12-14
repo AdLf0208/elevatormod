@@ -4,7 +4,8 @@
 //! types). This module is the adapter: a jump or a sneak press queues a travel for one player's
 //! UUID, and at the end of a running server tick the queue is drained — the player's column is
 //! read through its level handle, the planner picks the target, and the player is moved with the
-//! SDK's teleport, turned to the target's facing when the target is directional.
+//! SDK's teleport, turned to the target's facing when the target is directional, keeping its
+//! horizontal motion (vertical stopped) and playing the teleport sound at the target.
 //!
 //! The move happens in `server_tick`, not in the input hook, because a player hook runs with that
 //! guest's state swapped in; a tick hook is where the game lets a mod move a player.
@@ -14,9 +15,10 @@ use std::sync::Mutex;
 
 use mod_api::{
     BlockShapeKind, GameMode, Host, LevelRef, ServerHost, ServerTickEvent, ServerTickPhase,
+    SoundSource,
 };
 
-use crate::arrival::{Facing, Look, arrival};
+use crate::arrival::{Facing, Look, arrival, arrival_velocity};
 use crate::runtime::{Target, World, plan, travel_position};
 /// One tick of cooldown between a player's travels. Upstream has none, but a held jump would
 /// otherwise climb again on landing at the target (the retired 0.1.0 bundle's constant).
@@ -30,6 +32,9 @@ pub const COOLDOWN_TICKS: u64 = 10;
 /// room's floor) can share a column, and a colour-blind ride would let a player into the wrong
 /// one.
 pub const SAME_COLOR: bool = true;
+
+/// The sound a ride plays at its target block, as upstream's server half does.
+pub const TELEPORT_SOUND: &str = "elevatorid:teleport";
 
 /// Plan the ride the queue will actually take, with this port's own colour rule.
 fn plan_live(world: &mut impl World, feet: f64, up: bool) -> Option<Target> {
@@ -140,7 +145,29 @@ pub fn on_server_tick(
         // to the target's facing and levels the pitch, as upstream's server half does.
         let pos = travel_position(block_x, block_z, target.feet_y);
         let landing = landing_look(level, host, [block_x, target.elevator_y, block_z], rotation);
+        // Upstream then keeps the horizontal motion and stops the vertical
+        // (`TeleportPacket.java:88`); `/tp` drops the motion, so capture it before
+        // the move and put the arrival motion back on the player after it.
+        let motion = entity.velocity(host);
         if entity.teleport_to(host, pos, landing) {
+            if let Some(before) = motion {
+                player.set_velocity(host, arrival_velocity(before));
+            }
+            // Upstream plays its teleport sound at the target block
+            // (`TeleportPacket.java:93`, BLOCKS source); the carried
+            // `elevatorid:teleport` event is the package's own sound.
+            level.play_sound(
+                host,
+                TELEPORT_SOUND,
+                [
+                    f64::from(block_x),
+                    f64::from(target.elevator_y),
+                    f64::from(block_z),
+                ],
+                SoundSource::Blocks,
+                1.0,
+                1.0,
+            );
             lock(travel).record(uuid, tick);
         }
     }

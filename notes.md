@@ -3,17 +3,21 @@
 Ported from **ElevatorMod 1.21.1-1.11.4** (`VsnGamer/ElevatorMod`, MIT) for
 Minecraft Java 1.21.1 NeoForge. Local-only port.
 
-Status: `ported-partial` — **0.2.2, one flat SDK package** (mod API 0.2, nightly
-`0a875da`), migrated 2026-11-18 from the retired `.hnmod` container; see
-[`## Migration to the SDK format`](#migration-to-the-sdk-format-020-2026-11-18)
-and the 0.2.2 slice at the end ([`## Slice 3 — the arrival view`](#slice-3--the-arrival-view-directional-elevators-022-2026-11-21)).
+Status: `ported-partial` — **0.2.3, one flat SDK package** (mod API 0.2, pin
+`11cd443`), migrated 2026-11-18 from the retired `.hnmod` container; see
+[`## Migration to the SDK format`](#migration-to-the-sdk-format-020-2026-11-18),
+the 0.2.2 slice at the end ([`## Slice 3 — the arrival view`](#slice-3--the-arrival-view-directional-elevators-022-2026-11-21))
+and the 0.2.3 recut + arrival-motion slice after it.
 Slice 1: all 16 coloured elevators, jump-up / sneak-down travel between blocks
 in the same column, nearest target, range 384, activation range 6,
 sameColor=false, precision target (x/z centred); slice 2 (`1d63e0a`): the
 transport is the pin's native player teleport; slice 3 (`0a875da`): the
 `facing`/`directional` block states and the arrival view (a directional target
-turns you and levels the pitch), plus a real in-game craft of all 16 recipes.
-Out of scope: camouflage, options GUI, the arrow overlay, XP, sound/particles,
+turns you and levels the pitch), plus a real in-game craft of all 16 recipes;
+slice 4 (`11cd443`, 0.2.3): recut at the new pin and the arrival motion — the
+horizontal velocity is kept and the vertical stopped (`PlayerRef::set_velocity`),
+and the teleport sound is played at the target.
+Out of scope: camouflage, options GUI, the arrow overlay, XP, particles,
 mob spawning, config file.
 The package **is** run in game since 0.2.1 (`horizon-launcher native-build`,
 `ports/_shared/evidence/elevatorid-e2e/`); the 0.1.0 runs under
@@ -1080,3 +1084,156 @@ documents, 187 carried `assets/`+`data/` files, `src/lib.rs`, `src/arrival.rs`, 
 6. **No logger** (no logger in the SDK).
 
 Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-port, rust-review
+
+---
+
+## Slice 4 — recut to 11cd443 + arrival motion (0.2.3, 2026-12-14)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. This slice closes slice 3's
+gap 1 (**Teleport motion**) and recuts the frozen package at the new pin.
+
+**Pin:** Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged), `package_format` 6, `content_api` "0.2".
+The stale `.horizon/sdk` (`0a875da`) was deleted before the first build at the new pin.
+
+### Repin gate (run first, logged)
+
+Full log: `../_shared/evidence/elevatorid-recut-velocity/repin-gate.log` (slot status: no
+elevatorid orphan lease; census: hooks 749→819, handles 1795→1930, types 1656→1834, traits
+219→231, functions 63→68, **0 removals**; every directly-indexed entry in the 0.2.2 `uses.json`
+exists at `11cd443` with an identical hash).
+
+The gap-1 surfaces, re-derived at `11cd443` (`ports/_shared/sdk/11cd443/crates/horizon-mod-vocab`):
+
+| surface | verdict |
+|---|---|
+| `PlayerRef::set_velocity(self, host, [f64; 3]) -> bool` | **present**, identical signature and hash at both pins. Server-only; sets a player's velocity in blocks/tick and tells their client; `EntityRef::set_velocity` refuses players, so this is the surface. |
+| `EntityRef::velocity(self, host) -> Option<[f64; 3]>` | **present**, identical both pins. A player's is the move its client last reported — readable before the teleport. |
+| `EntityRef::teleport_to` | unchanged: moves a player as `/tp` does (motion dropped) — the gap. |
+| teleport sound: `LevelRef::play_sound(host, id, at, SoundSource::Blocks, vol, pitch)` | **present** both pins; the carried `elevatorid:teleport` event exists in `assets/elevatorid/sounds.json`. |
+
+**Oracle, measured before asserting** (probe: `../_shared/evidence/elevatorid-recut-velocity/probe-velocity.log`):
+
+- Readout: `ctl state` → `.player.velocity[0..2]` blocks/tick (pin source `state_value()` in
+  `crates/horizon-client/src/game/runtime/control.rs`). Exact values are printable per tick.
+- Setting a known velocity by `/data modify entity @s Motion` **does not work for a player at
+  this pin**: the command is refused for the console selector, and via `as @a` it writes the
+  server-side Motion (which reads back `[0,0,0]`) while the client-owned velocity and position
+  never change. The harness therefore manufactures motion by input, at **steady state**:
+  walking east settles at vx = `0.1532167942…` blocks/tick (repeatable to 1e-9 across runs;
+  `ctrl` through `ctl key` does not engage sprint, which does not matter — any steady value
+  is latency-invariant). Ground friction after releasing input decays velocity ×0.594 per tick
+  on stone (measured twice).
+- A jump-up capture is muddy: run 4 measured an arrival vx of **0.398** from the 0.1532 walk —
+  the client's jump tick reports boosted motion, and the mod preserved exactly that (faithful
+  to upstream, which multiplies the *post-teleport* delta movement). The asserted leg therefore
+  rides **sneak-down** (no jump tick at capture): walk the y66 runway east at steady state,
+  release w/ctrl, press sneak at the column edge, and read the no-input slide to rest.
+  Rest position is the integral of the arrival velocity, so it is exact regardless of poll
+  timing: preserved motion rests east of the teleport centre (x=0.5), a dropped motion rests
+  at exactly 0.5. (Run 7's first attempt also measured the contamination this design excludes:
+  `w` held 2–3 ticks *past* arrival re-accelerates the slide, rest x=1.226 — hence release-first.)
+
+### TDD: red first, on the recut bytes
+
+`src/arrival.rs` gained `arrival_velocity` (horizontal kept, vertical zeroed, non-finite axis
+stopped) with three tests and a `todo!()` body, run forwarded on the recut tree:
+**20 passed, 3 failed** (`not yet implemented`), `EXIT:101`
+(`../_shared/evidence/elevatorid-recut-velocity/sdk-test-red-forwarded.log`).
+After implementing: **23 passed, 0 failed**, `EXIT:0`. `src/runtime.rs` is untouched:
+sha256 `ee6aa4ed…3025` in the tree and inside the package.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `arrival_velocity([f64; 3])` + 3 tests (upstream `TeleportPacket.java:88`: `setDeltaMovement(getDeltaMovement().multiply(Vec3(1, 0, 1)))`) |
+| `src/support.rs` | capture `entity.velocity(host)` before `teleport_to`; on success `player.set_velocity(host, arrival_velocity(before))`, then `level.play_sound(host, "elevatorid:teleport", target_block_pos, SoundSource::Blocks, 1.0, 1.0)` (upstream `:93`, at the target `BlockPos`, BLOCKS source) |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.3, `[native] horizon = 11cd443…`; description gains the motion sentence |
+| `tools/e2e.sh` | arrival-motion phase (steady-state runway walk, sneak-down ride, slide-to-rest oracle, `SELFTEST=velocity`) |
+
+Capture-before + set-after is the SDK-shaped equivalent of upstream's teleport-then-multiply:
+`teleport_to` drops the motion the way `/tp` does, so reading after it would read the dropped
+zero. A velocity read that returns `None` skips the set (the ride still happened); the sound
+never gates the ride either.
+
+### In game (the leg, recut bytes)
+
+`native-11cd443-f68968bb473f` (`Compiling elevatorid (1 of 1)`), `--offscreen`, fresh logs in
+`../_shared/evidence/elevatorid/repin-11cd443/`:
+
+```
+steady capture oracle vx=0.15321679421027024 vz=0.0 at x=-0.11633383282117804
+arrival sample t+1 vx=0.08365135562366775 vz=0.0 (capture vx=0.15321679421027024 vz=0.0)
+rest at x=0.8963939881791302 z=0.5 (teleport centre 0.5,0.5; capture vx=0.15321679421027024)
+arrival motion preserved: capture vx=0.15321679421027024 vz=0.0 -> arrival vx=0.08365135562366775 vz=0.0, rest x=0.8963939881791302 z=0.5
+```
+
+The arrival sample is the captured 0.1532 after one air (×0.91) and one ground (×0.594)
+friction tick — ratio 0.546, as printed. The slide (0.5 → 0.8964) is the integral; a dropped
+motion would rest at exactly 0.5 and fails the [0.62, 0.95] band. z never moves (0.5 exact).
+Fail-capability: `SELFTEST=velocity` expects a westward rest in [0.10, 0.40] and fails
+(`FAIL: rest x=0.7128 …`, `EXIT:1`); `SELFTEST=1` and `SELFTEST=look` still fail at their own
+assertions (`EXIT:1` each); the unmodified-game differential in the PASS run stays at 64.
+
+### Coverage (families in the jar; delta from slice 3)
+
+| family | status |
+|---|---|
+| arrival motion: horizontal kept, vertical stopped | `tested` — steady-state capture vx=0.1532167942… → arrival vx=0.08365…, rest x=0.8964/z=0.5; `SELFTEST=velocity` fails on the inverted band |
+| teleport sound at the target (`elevatorid:teleport`, BLOCKS) | `played, not assertible via ctl` — `ctl` has no sound readout and the leg runs `HORIZON_NO_AUDIO=1`; the call is upstream's (`TeleportPacket.java:93`) and returns bool, ignored. Next slice (below) closes the assertion if a readout exists. |
+| everything slice 3 tested (travel, colour, obstruction, arrival view, 16 recipes) | `tested` — same run, recut bytes, `PASS + EXIT:0` |
+
+### Ladder (build-slots; `BUILD_LOCAL` unset forwarded first per step)
+
+Scoped-local was used **only** where a logged forwarded failure preceded it, for that exact step:
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests (red) | forwarded | 20 passed, **3 failed** `not yet implemented`, `EXIT:101` | `sdk-test-red-forwarded.log` |
+| tests | forwarded | **23 passed**, `EXIT:0` | `sdk-test.log` |
+| clippy / fmt | forwarded | exit 0, 0 warnings / no diff | `sdk-clippy.log`, `sdk-fmt.log` |
+| package build ×2 | forwarded | `SDK 11cd443 … in ./.horizon/sdk`, `Built …`, **byte-identical** | `sdk-build-forwarded2.log`, `sdk-build-second.log` |
+| first package build at the new pin (pre-fix sources) | forwarded **failed** (remote SDK fetch 404) → scoped-local exact step | `SDK 11cd443 … Built`, `EXIT:0` | `sdk-build-forwarded.log`, `sdk-build-recut.log` |
+| registry check | forwarded | `elevatorid 0.2.3 (native-mod, format native-1/11cd443…/e59da90…, for 26.3)`, 140,827 B, `EXIT:0` | `sdk-check.log` |
+| fits | forwarded **failed** (`--build nightly`: no SDK under the remote channel) → scoped-local exact step | `11cd443  made for`, `EXIT:0` | `sdk-fits.log` |
+| verify package | local checker | `1/1 package(s) verified`, 197 entries, runtime byte-identical | — |
+| game build | forwarded **failed** (relative script path in the remote mirror, exit 127) → scoped-local exact step | `Compiling elevatorid (1 of 1)`, `native-11cd443-f68968bb473f` | `launcher-build.log` |
+| e2e | forwarded **failed** (launcher `GAME` export absent remotely, `EXIT:1`) → scoped-local exact step | **PASS + `EXIT:0`** (travel, colour, arrival view, arrival motion, 16/16 recipes, unmodified-game differential) | `evidence/elevatorid/repin-11cd443/e2e-launcher.log` |
+| e2e selftests | scoped-local (same step route as the PASS leg) | `SELFTEST=velocity` / `=1` / `=look` each **FAIL + `EXIT:1`** at their own assertions | `e2e-selftest-velocity.log`, `e2e-selftest.log`, `e2e-selftest-look.log` |
+| log gate | `check-e2e-logs.py elevatorid --strict` | exit 0 (see this slice's report) | — |
+| package gate | `verify-sdk-package.py elevatorid` | 1/1, exit 0 | — |
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.3**, **140,827 B**, sha256
+`8719affaaef4af344180f96f6ea2f7d5ff1350d706e0d0ac69c14e57c6c579c1`, **197 entries**, no
+`Cargo.lock`. Previous: 0.2.2, 139,378 B, sha256 `f17dcbc7…de0e` at `0a875da`.
+`uses.json` grew 98 → 116 entries (`PlayerRef::set_velocity`, `EntityRef::velocity`, the sound
+handles/types). Changelog 0.2.3: recut at pin `11cd4438…`; arrival motion now keeps the
+horizontal velocity and stops the vertical on every ride (`PlayerRef::set_velocity`), and the
+carried teleport sound plays at the target — proven in game (steady-state capture
+vx=0.15321679…, arrival 0.08365…, rest slide to x=0.8964, z unmoved; prior travel/colour/
+arrival-look legs green in the same run).
+
+### Gaps left after this slice
+
+1. **Teleport sound, asserted** — played every ride but not yet *proven* in game: `ctl` exposes
+   no sound readout used so far and the leg runs muted. (Next slice, below.)
+2. **Arrow overlay / `show_arrow`** — client renderer.
+3. **Camouflage + options GUI** — block entity + menu (a `machines`/`client` half).
+4. **Config file** — switches remain constants.
+5. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not expressed);
+   fall-distance reset on arrival is whatever `teleport_to` does (not separately asserted).
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Assert the teleport sound in game.** Gap line: above, gap 1 (the unasserted remainder of the
+old teleport-motion gap). Fits the `logic` tier (no new surface — `LevelRef::play_sound` is
+already called; only the harness readout is new). Concrete assertion: after a ride, parse the
+sound readout the game already publishes (`ctl state` / `status` replies carry a `sounds`
+object with per-event `heard` counts — measured in the probe launch JSON) and assert
+`elevatorid:teleport` increments by exactly 1 per ride, with `SELFTEST=sound` expecting no
+increment and failing. First step of that slice is measuring which reply field counts a
+mod-emitted, non-`minecraft:` sound at `11cd443` (gate before asserting, as here).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port

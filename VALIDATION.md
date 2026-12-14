@@ -1,9 +1,14 @@
 # Validation
 
 Validated on Linux with the SDK nightly
-**`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`** (`package_format` 6, `content_api` "0.2",
-mixins `e59da909…`, game 26.3) on 2026-11-21, for the flat SDK package `elevatorid.hmod`
-**0.2.2**. The retired `.hnmod` ladder (`tools/horizon.py stage/check/test`) belongs to the
+**`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** (`package_format` 6, `content_api` "0.2",
+mixins `e59da909…`, game 26.3) on 2026-12-14, for the flat SDK package `elevatorid.hmod`
+**0.2.3** (the table below is the 0.2.2 run at `0a875da`, kept for history; the 0.2.3 ladder
+is in `../_shared/evidence/elevatorid/repin-11cd443/` and the slice-4 section of `notes.md`:
+23 tests, clippy/fmt clean, two byte-identical builds, `check`/`fits` exit 0, in-game PASS
+with the arrival-motion leg — capture vx=0.15321679…, arrival vx=0.08365…, rest x=0.8964 —
+and `SELFTEST=velocity`/`1`/`look` each FAIL + `EXIT:1`). The retired `.hnmod` ladder
+(`tools/horizon.py stage/check/test`) belongs to the
 previous format and is no longer run; its evidence is in
 `../_shared/evidence/elevatorid/retired-hnmod-0.1.0/` and the old logs.
 

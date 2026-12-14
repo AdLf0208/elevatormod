@@ -41,14 +41,30 @@
 # player to its facing and levels the pitch, a plain one keeps the view it arrived with — the same
 # block, same facing value, only `directional` flipped, so the pair is its own differential.
 # SELFTEST=look keeps the pre-0.2.2 view-kept expectation for the directional step and must FAIL.
+#
+# 0.2.3 (repin 11cd443) adds arrival motion (notes Gap 1): `PlayerRef::set_velocity` puts back
+# the horizontal motion the `/tp`-style teleport drops, vertical stopped — upstream's
+# setDeltaMovement(v.multiply(1,0,1)). Oracle measured before asserting (repin gate + probe):
+# readout is `ctl state` .player.velocity[x,y,z] (blocks/tick); `/data Motion` does NOT set a
+# player's client motion at this pin (server Motion stays [0,0,0]), so the harness manufactures
+# motion by sprinting east on a long runway to STEADY state (measured: tick-counted walks are
+# not repeatable through ctl latency, and releasing w decays velocity x0.594 per ground tick;
+# two agreeing polls at steady state are latency-invariant). The ride is sneak-DOWN (a jump-up
+# capture carries the client's jump boost -- measured vx 0.398 from a 0.1532 walk -- which the
+# mod faithfully preserved; sneak captures plain walking motion). Up to 3 attempts. The first sample at arrival height must carry the captured
+# rest position after the no-input slide from the teleport centre (x=0.5: a dropped motion
+# rests exactly there), with the z axis unmoved. The arrival velocity sample is corroborating.
+# SELFTEST=velocity inverts the expected sign and must FAIL. A `/tp`-zeroed arrival
+# (pre-0.2.3 behaviour) reads vx=0.0 and fails as well.
 set -euo pipefail
 
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 PORT=$CLONE/ports/elevatorid
-# The control client must speak the same protocol as GAME. No shared binary exists at the pinned
-# SDK yet (`ports/_shared/bin/horizon-0b14f8ac/` is not published), so build one from the same
-# Horizon revision as GAME, or point CTL at it.
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-0b14f8ac/horizon-ctl}
+# The control client must speak the same protocol as GAME. The campaign pin's shared pair is
+# published at `ports/_shared/bin/horizon-11cd443/` (`ports/tools/shared-bin.sh env`), so CTL
+# defaults to its `horizon-ctl`; point CTL elsewhere only at a horizon-ctl built from the same
+# Horizon revision as GAME.
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
 CONTROL_GAME=${CONTROL_GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
@@ -71,6 +87,8 @@ rm -f "$SOCK"
 ctl() { "$CTL" --socket "$SOCK" "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 feet_y() { ctl state | jq -r '.player.position[1]'; }
+vel_csv() { ctl state | jq -r '.player.velocity | @csv'; }
+state_yzv() { ctl state | jq -rc '[.player.position[1], .player.velocity[0], .player.velocity[1], .player.velocity[2], .player.on_ground] | @csv'; }
 yaw() { ctl state | jq -r '.player.yaw'; }
 pitch() { ctl state | jq -r '.player.pitch'; }
 near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d < 0.6) }'; }
@@ -229,6 +247,124 @@ near "$y" 67 || fail "expected y=67 on the directional elevator, got $y"
 angle_near "$a" "$expected_yaw" || fail "expected yaw=$expected_yaw after a directional ride, got $a"
 near "$p" "$expected_pitch" || fail "expected pitch=$expected_pitch after a directional ride, got $p"
 
+echo "== arrival motion: a ride keeps the horizontal motion and stops the vertical (0.2.3) =="
+# Restore the main column to all-white with clear cells above each landing.
+ctl command "execute in minecraft:the_end run setblock 0 63 0 elevatorid:elevator_white"
+ctl command "execute in minecraft:the_end run setblock 0 66 0 elevatorid:elevator_white"
+ctl command "execute in minecraft:the_end run setblock 0 67 0 minecraft:air"
+ctl command "execute in minecraft:the_end run setblock 0 69 0 elevatorid:elevator_white"
+ctl command "execute in minecraft:the_end run setblock 0 70 0 minecraft:air"
+# Sneak-down ride (not jump-up): the capture tick carries no jump boost (run 4 measured a
+# jump-up arrival of vx=0.398 from a 0.1532 walking capture -- the client's jump tick reports
+# boosted motion and the mod preserved exactly that; faithful, but a muddy oracle). A runway
+# at y=66 (stone, with the elevator re-set into it) lets the player walk east at feet 67 and
+# sneak down to the 63 elevator.
+ctl command "execute in minecraft:the_end run fill -12 66 -2 12 66 2 minecraft:stone"
+ctl command "execute in minecraft:the_end run setblock 0 66 0 elevatorid:elevator_white"
+ctl command "execute in minecraft:the_end run fill -12 67 -2 12 72 2 minecraft:air"
+ctl command "execute in minecraft:the_end run tp @s -11.5 67 0.5"
+ctl look 270 0
+ctl wait 5
+for _ in $(seq 1 40); do
+    [ "$(ctl state | jq -r '.player.on_ground')" = true ] && break
+    ctl wait 2 >/dev/null
+done
+echo "baseline velocity=$(vel_csv) position=$(ctl state | jq -rc '.player.position')"
+# Manufacture eastward motion at STEADY state (runs 1-2 measured that tick-counted walks are
+# not repeatable through ctl latency: wait 4 advanced ~6 ticks and stopped at x=0.85,
+# vx=0.107). Sprint east on the long stone runway until two polls agree (steady velocity is
+# latency-invariant), capture that as the oracle, then jump at the column edge. The jump may
+# execute one block early/late under latency, so the attempt retries from the west up to 3
+# times; a missed jump is loud in the samples (no arrival), never silently passed.
+arr_vx=""; arr_vz=""; cap_vx=""; cap_vz=""
+for attempt in 1 2 3; do
+    echo "== motion attempt $attempt: sprint to steady state, jump at the column =="
+    ctl key w down
+    ctl key ctrl down
+    prev_vx=0; steady=0
+    for i in $(seq 1 60); do
+        ctl wait 1 >/dev/null
+        s=$(ctl state | jq -rc '[.player.position[0], .player.velocity[0], .player.velocity[2]] | @csv')
+        x=$(echo "$s" | cut -d, -f1); vx=$(echo "$s" | cut -d, -f2); vz=$(echo "$s" | cut -d, -f3)
+        echo "  run t+$i x=$x vx=$vx vz=$vz"
+        # Steady state (measured run 3: walking vx settles at 0.15321679... within 1e-4 by
+        # poll 6; ctrl-sprint does not engage through ctl keys, which does not matter -- any
+        # steady value is latency-invariant). Record it, keep running, and only jump at the
+        # column edge: polls land ~0.6-1.4 blocks apart, so x>=-0.35 puts the jump tick
+        # inside block 0 on most attempts (the other attempts retry, loudly).
+        if awk -v v="$vx" -v p="$prev_vx" 'BEGIN { d = v - p; if (d < 0) d = -d; exit !(v > 0.14 && d < 0.001) }'; then
+            cap_vx=$vx; cap_vz=$vz; steady=1
+            echo "  steady capture oracle vx=$cap_vx vz=$cap_vz at x=$x"
+        fi
+        prev_vx=$vx
+        if [ "$steady" = 1 ] && awk -v x="$x" 'BEGIN { exit !(x >= -0.35) }'; then
+            echo "  sneak trigger at x=$x (capture vx=$cap_vx)"
+            break
+        fi
+        if awk -v x="$x" 'BEGIN { exit !(x >= 1.5) }'; then
+            echo "  overshot the column without reaching steady state"
+            break
+        fi
+    done
+    # Release w/ctrl FIRST, then the sneak press: ctl latency between the calls can then
+    # only decay the captured velocity by ground-friction ticks (x0.594 each, measured),
+    # never add post-arrival input accel (run 7's attempt 2: w held 2-3 ticks past the
+    # teleport slid to x=1.226 vs the clean 0.896 -- that contamination is excluded here).
+    ctl key w up
+    ctl key ctrl up
+    ctl key shift down
+    if [ "$steady" != 1 ]; then
+        echo "  attempt $attempt: no steady capture, resetting"
+        ctl release >/dev/null 2>&1 || true
+        ctl command "execute in minecraft:the_end run tp @s -11.5 67 0.5"
+        ctl wait 10
+        continue
+    fi
+    # Poll to rest. The teleport centres x/z on the target block (0.5, 0.5); with no input
+    # the preserved eastward velocity slides the player east until ground friction stops
+    # them (measured decay x0.594/tick on stone: runs 1-2). A /tp-dropped motion stops at
+    # exactly x=0.5. The rest position is the integral of the arrival velocity, so this
+    # oracle is exact regardless of which tick a poll lands on (run 5's first arrival
+    # sample, vx=0.0243, was already ~3 friction ticks decayed -- timing, not behaviour).
+    arrived_at=""; arr_vx=""; arr_vz=""; stop_x=""; stop_z=""
+    for i in $(seq 1 40); do
+        ctl wait 1 >/dev/null
+        s=$(ctl state | jq -rc '[.player.position[0], .player.position[1], .player.position[2], .player.velocity[0], .player.velocity[1], .player.velocity[2], .player.on_ground] | @csv')
+        echo "  slide t+$i x,y,z,vx,vy,vz,ground=$s"
+        sx=$(echo "$s" | cut -d, -f1); sy=$(echo "$s" | cut -d, -f2); sz=$(echo "$s" | cut -d, -f3)
+        svx=$(echo "$s" | cut -d, -f4); svy=$(echo "$s" | cut -d, -f5); svz=$(echo "$s" | cut -d, -f6); sgr=$(echo "$s" | cut -d, -f7)
+        if [ -z "$arrived_at" ] && awk -v v="$sy" 'BEGIN { exit !(v <= 64.9) }'; then
+            arrived_at=$i; arr_vx=$svx; arr_vz=$svz
+            echo "  arrival sample t+$i vx=$arr_vx vz=$arr_vz (capture vx=$cap_vx vz=$cap_vz)"
+            ctl key shift up
+        fi
+        if [ -n "$arrived_at" ] && [ "$sgr" = true ] && awk -v v="$svx" 'BEGIN { d = (v < 0) ? -v : v; exit !(d < 0.01) }'; then
+            stop_x=$sx; stop_z=$sz
+            echo "  rest at x=$stop_x z=$stop_z (teleport centre 0.5,0.5; capture vx=$cap_vx)"
+            break
+        fi
+    done
+    ctl release >/dev/null 2>&1 || true
+    [ -n "$stop_x" ] && break
+    echo "  attempt $attempt: sneak executed outside the column or no rest reached, resetting"
+    ctl command "execute in minecraft:the_end run tp @s -11.5 67 0.5"
+    ctl wait 10
+done
+[ -n "$stop_x" ] || fail "no rest sample after a ride in 3 attempts (sneak never executed inside the column, or the slide never settled)"
+# Exact assertions on the parsed rest position (both axes) plus the arrival velocity sample:
+# eastward slide from the 0.5 centre by the preserved motion (a /tp-zeroed arrival rests at
+# exactly 0.5), no sideways slide at all, and a positive arrival vx (zero is the pre-0.2.3
+# behaviour). SELFTEST=velocity expects a WESTWARD slide and must FAIL.
+exp_lo=0.62; exp_hi=0.95
+if [ "$SELFTEST" = velocity ]; then exp_lo=0.10; exp_hi=0.40; fi
+awk -v v="$stop_x" -v lo="$exp_lo" -v hi="$exp_hi" 'BEGIN { exit !(v >= lo && v <= hi) }' \
+    || fail "rest x=$stop_x is not the preserved-motion slide in [$exp_lo,$exp_hi] from centre 0.5 (capture vx=$cap_vx; a dropped motion rests at 0.5)"
+awk -v v="$stop_z" 'BEGIN { d = v - 0.5; if (d < 0) d = -d; exit !(d < 0.03) }' \
+    || fail "the ride slid sideways (rest z=$stop_z, teleport centre 0.5)"
+awk -v v="$arr_vx" 'BEGIN { exit !(v > 0.01) }' \
+    || fail "arrival vx=$arr_vx is the zero a /tp-style teleport leaves (capture vx=$cap_vx)"
+echo "arrival motion preserved: capture vx=$cap_vx vz=$cap_vz -> arrival vx=$arr_vx vz=$arr_vz, rest x=$stop_x z=$stop_z"
+
 echo "== recipes: the shaped white recipe and all fifteen redyes craft and consume their inputs =="
 ctl command "execute in minecraft:the_end run tp @s 6.5 64 6.5"
 ctl wait 5
@@ -260,6 +396,6 @@ ctl quit >/dev/null 2>&1 || true
 trap - EXIT
 sleep 1
 rm -rf "$SCRATCH" 2>/dev/null || true
-echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, 16/16 recipes crafted and consumed their inputs"
+echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, 16/16 recipes crafted and consumed their inputs"
 [ -n "$CONTROL_GAME" ] && echo "PASS: differential on an unmodified game stayed at 64"
 echo "EXIT:0"

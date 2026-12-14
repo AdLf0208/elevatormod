@@ -69,6 +69,21 @@ pub fn arrival(facing: Option<Facing>, current: Look) -> Look {
     }
 }
 
+/// The motion a ride leaves the player with, in blocks a tick.
+///
+/// Upstream's server half (`TeleportPacket.java:88`) multiplies the delta
+/// movement by `(1, 0, 1)` after the teleport: the horizontal motion the player
+/// arrived with is kept exactly and the vertical is stopped, so the landing
+/// does not launch or drop the player. The SDK's teleport moves a player as
+/// `/tp` does and drops that motion, so the glue captures the velocity before
+/// the move and re-applies this rule after it. A non-finite component cannot
+/// be set (`PlayerRef::set_velocity` refuses the whole call), so it reads as
+/// stopped rather than failing the ride's motion.
+pub fn arrival_velocity(before: [f64; 3]) -> [f64; 3] {
+    let kept = |axis: f64| if axis.is_finite() { axis } else { 0.0 };
+    [kept(before[0]), 0.0, kept(before[2])]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +128,39 @@ mod tests {
         };
         assert_eq!(arrival(Some(Facing::West), from_north).yaw, 90.0);
         assert_eq!(arrival(Some(Facing::West), from_south).yaw, 90.0);
+    }
+
+    #[test]
+    fn a_ride_keeps_the_horizontal_motion_and_stops_the_vertical() {
+        assert_eq!(
+            arrival_velocity([0.25, 0.42, -0.18]),
+            [0.25, 0.0, -0.18],
+            "horizontal kept exactly, vertical zeroed (TeleportPacket.java:88)"
+        );
+        assert_eq!(
+            arrival_velocity([-0.1, -0.0784, 0.0]),
+            [-0.1, 0.0, 0.0],
+            "a falling arrival's horizontal motion is kept too"
+        );
+    }
+
+    #[test]
+    fn a_still_player_arrives_still() {
+        assert_eq!(arrival_velocity([0.0, 0.3332, 0.0]), [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_non_finite_motion_reads_as_stopped() {
+        assert_eq!(
+            arrival_velocity([f64::NAN, 1.0, f64::INFINITY]),
+            [0.0, 0.0, 0.0],
+            "set_velocity refuses a non-finite value wholesale; stop that axis"
+        );
+        assert_eq!(
+            arrival_velocity([0.25, f64::NAN, -0.18]),
+            [0.25, 0.0, -0.18],
+            "one bad axis does not stop the other"
+        );
     }
 
     #[test]

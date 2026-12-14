@@ -3,8 +3,9 @@
 //! Ported from ElevatorMod 1.21.1-1.11.4 (VsnGamer/ElevatorMod, MIT) for Minecraft 26.3, from the
 //! upstream source read for behaviour only: this is a clean-room Rust rewrite.
 //!
-//! [`runtime`] is the pure planner with its tests. [`arrival`] is the view a ride lands with (the
-//! target's `directional`/`facing` states) and its tests. [`support`] is the glue: the travel
+//! [`runtime`] is the pure planner with its tests. [`arrival`] is the view and motion a ride
+//! lands with (the target's `directional`/`facing` states, horizontal motion kept) and its tests.
+//! [`support`] is the glue: the travel
 //! queue, the column reads through the level handle and the player teleport. This file is the one
 //! `impl mod_api::Hooks`, which the macro requires at the crate root.
 //!
