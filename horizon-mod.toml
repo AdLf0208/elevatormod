@@ -13,7 +13,7 @@ id = "elevatorid"
 name = "ElevatorMod"
 # The port's own version, not the original mod's 1.21.1-1.11.4: a first publication under the SDK
 # package format (the retired .hnmod bundle was the campaign's 0.1.0).
-version = "0.2.4"
+version = "0.2.5"
 description = """Sixteen coloured elevator blocks. Stand on one and jump to ride the column up to the nearest elevator above you, or sneak to ride it down to the nearest one below: the destination is the top of that elevator's block, centred. A plain elevator keeps your view; a directional one (its facing state) turns you to face its direction and levels your pitch, as the original does. Your horizontal motion carries through the ride and the vertical stops on arrival, as the original does. A target whose cell above suffocates is skipped and the ride continues past it, up to 384 blocks and 6 blocks below your feet for the origin. Camouflage, the per-block options screen, the arrow overlay, the XP cost, mob spawning, sounds and the config file are not ported yet."""
 authors = ["Vasco (ElevatorMod)", "Horizon native mod contributors"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins,

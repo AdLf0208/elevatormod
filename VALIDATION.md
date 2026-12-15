@@ -71,7 +71,47 @@ velocity (capture vx=0.1532167942105397, arrival vx=0.0836843069034976, rest
 x=0.7060531690597621 z=0.5, inside slice-4 bands), 16/16 recipes, 16/16 loot (parsed
 inventory, stone differential cobblestone), unknown-id refusal parsed on the control
 game, and the unmodified differential; `SELFTEST=loot` and `SELFTEST=sound` each
-FAIL + `EXIT:1`. The retired `.hnmod` ladder
+FAIL + `EXIT:1`.
+
+**Slice 8 (audit-only, 0.2.4 kept byte-identical, sha256 `eca32407…a121`): camouflage
+gate BLOCKED on collision.** Gate first (`../_shared/evidence/elevatorid-camo/camo-gate.log`):
+upstream adopts the held block's full placement state into the BE (`held_id`,
+`ElevatorBlockBase.java:78-94`, `ElevatorBlockEntityBase.java:36-153`), delegates
+collision/shape/light/signal to it, and travel is camo-independent. Pin per part:
+use interaction, held-item read, BE storage (BE template required), submit-draw,
+screenshot and sound all PRESENT (framedblocks pattern at 7ec3f5b); collision/shape
+delegation ABSENT (no `BlockPart` shape override). Candidate (spawner template +
+empty models + BE part, TDD 9 red → 32 green forwarded) proved adoption in game —
+parsed BE readout `minecraft:stone`, block id unchanged, item not consumed, camouflage
+sound heard, screenshots read back light-wool → dark-mottled-stone agreeing with the
+readout — but spawner-template elevators are collisionless (tp onto the raised one
+settles y=64, uncamo'd too; explicit full-cube `shapes`/`collision_shapes` do not
+restore it; barrel template refused on `facing`), so no ride fires from/to the camo
+column. Verdict `blocked(collision shape for BE-backed content blocks)`; standing on
+an elevator is core travel feel, so the subset was reverted byte-identical to 0.2.4
+(sha re-measured; ladder re-run forwarded: 23 tests, clippy/fmt clean). Five attempt
+logs kept in `../_shared/evidence/elevatorid-camo/`.
+
+**Slice 9 (0.2.5, pin `7ec3f5b…`): arrow overlay lands as blockstate variants.**
+Gate first (`../_shared/evidence/elevatorid-arrowoverlay/arrow-gate.log`): upstream
+`show_arrow` defaults true, drawn iff `directional && show_arrow` as the standalone
+arrow model rotated by facing (`ElevatorBakedModel.java:69-79`). At this pin the
+binder's disjoint variant predicates carry it with no BE (stone template untouched):
+16 blockstates gain the four arrow variants, 64 generated arrow models
+(`tools/gen_arrow_models.py`, `--check` byte-stable), `show_arrow` property default
+true. Rotation measured in game: quad corners rotate by yaw (positions verified),
+glyph orientation needs per-facing texture rotation `(yaw+270)%360` (derived from
+three measured points; east apex-right, west apex-left, north apex-up in probe
+frames). Resumed finish-only from the stopped 2026-12-14 session after re-verifying
+its logs. PASS run (`../_shared/evidence/elevatorid-arrowoverlay/e2e-pass.log`,
+`PASS` + `EXIT:0`): shown `dark_pixels=470`, hidden `108` (chat-overlay noise in the
+crop; vision read back by the agent — black east-pointing glyph on shown, plain top
+on hidden, agreeing), velocity capture vx=0.1532167942105397 arrival 0.08365135562366775
+rest x=0.8964, sound +1/+1/+0, 16/16 recipes, 16/16 loot, unknown-id refusal parsed;
+`SELFTEST=arrow` (364px), `=loot`, `=sound` each FAIL + `EXIT:1`. Package **0.2.5,
+171,832 B, sha256 `bf8dec0d…a296666`**, 261 entries; ladder forwarded-first (26 tests,
+clippy/fmt clean, builds ×2 byte-identical, check/fits EXIT:0; launcher forwarded
+EXIT:7 logged → pinbuilt override `--pin-isolated`). The retired `.hnmod` ladder
 (`tools/horizon.py stage/check/test`) belongs to the
 previous format and is no longer run; its evidence is in
 `../_shared/evidence/elevatorid/retired-hnmod-0.1.0/` and the old logs.

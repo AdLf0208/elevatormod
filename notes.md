@@ -1650,3 +1650,236 @@ Skills: superpowers/using-superpowers,writing-plans,test-driven-development,syst
 
 ---
 
+
+---
+
+## Slice 8 — camouflage gate: adopt works, collision blocks it (audit-only, 0.2.4 kept, 2026-12-14)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. This slice closes
+slice 7's gap 2 as **blocked**, precisely, and keeps the published 0.2.4 bytes green
+(byte-identical, sha256 `eca32407…a121` re-measured after restore). No version bump:
+0.2.5 was prepared mid-slice and reverted with the feature.
+
+### Gate first (measured, logged before any edit)
+
+Full log: `../_shared/evidence/elevatorid-camo/camo-gate.log` (upstream clone
+`129614f8…` re-verified). Slot status first: 5/5 running, 17 waiting, no elevatorid orphan.
+
+**Upstream semantics.** Adoption: `ElevatorBlockBase.java:78-94` (`useItemOn`) —
+held block item's `getStateForPlacement(FakeUseContext)` full `BlockState` adopted via
+`setCamoAndUpdate` when valid, item **not consumed**; else sneaking click removes.
+`ElevatorBlockEntityBase.java:118-153`: sound `elevatorid:camouflage` BLOCKS on
+adopt and remove; validity = not air, not an elevator, `RenderShape.MODEL`,
+non-empty collision. Persistence: BE NBT `held_id` full state (`:36-64`), client sync
+via update tag. Delegation: collision/shape/light/signal all delegate to the held
+state (`ElevatorBlockBase.java:113-218`). Travel (`TeleportPacket.java`,
+`ElevatorHandler.java`): no camo reference — block-id keyed, camo-independent.
+Reset: sneaking click (`:91-94`) and GUI `RemoveCamoPacket` (`:28-34`).
+
+**Pin surfaces per part** (7ec3f5b surface + framedblocks' proven pattern at the same pin):
+use interaction PRESENT (`BlockPart::use_item_on`/`use_without_item`, sneak override via
+`right_click_block`); held-item read PRESENT (`item_block`); adopted state EXPRESSIBLE
+as the block's **default state** (`block_state_default`+`block_state_string`) — deviation
+from upstream placement state (face-aware properties not adopted; stone identical);
+BE storage PRESENT only with a BE-carrying template (framedblocks precedent: spawner);
+render PRESENT by the framedblocks shape (empty own model + `block_entity_submit` draws);
+screenshot route PRESENT; sound PRESENT. **Collision/shape delegation ABSENT**:
+`trait:BlockPart` at 7ec3f5b has no shape/collision override method, and no
+`block_render_visibility` per-position read (its event carries only `state`).
+
+### Attempts (each in-turn, logged; then reverted)
+
+Candidate built TDD-first (9 pure-rule tests red forwarded, then 32 green), spawner
+template + particle-only models + BE part (adopt/reset/submit/readout command), bumped
+0.2.5, game via pinbuilt launcher override. Measured in game across five attempts
+(`../_shared/evidence/elevatorid-camo/e2e-pass-attempt{1,2,3,4}.log`):
+
+- **Adopt works**: BE readout `elevatorid camo 10 66 -6 = minecraft:stone` parsed,
+  block id unchanged (`elevatorid:elevator_white[…]`), held stone not consumed,
+  camouflage sound heard (`elevatorid:camouflage` count 1).
+- **Drawing works**: screenshots read back — uncamo'd face light/uniform (wool),
+  camo'd face dark/mottled (stone), agreeing with the readout in attempts 3–4
+  (`shots/camo-{before,after}.png`). Bright-pixel counts flip with lighting across
+  runs and are not asserted; vision + readout are the evidence.
+- **Collision does not**: tp onto the raised elevator settles at y=64 instead of 67 —
+  for the **uncamo'd** discriminator too (attempt 4), so spawner-template elevators
+  are collisionless as such; explicit full-cube `shapes`+`collision_shapes`
+  declarations (attempt 3) do not restore it; barrel template is refused outright
+  (attempt 5: `state property facing is already on minecraft:barrel`, EXIT:3).
+  Consequently no ride from or to the camo column's elevators fires (attempts 1, 4:
+  no arrival transient, teleport-sound delta 0), while the main column's legs stay
+  green only because the travel scan tolerates falling through the origin cell.
+
+**Verdict: `blocked(collision shape for BE-backed content blocks — spawner template
+resolves empty/dynamic collision, trait:BlockPart has no shape override at 7ec3f5b;
+explicit shapes do not restore it; barrel template refused on facing)`.** Standing on
+an elevator is the core travel feel (0.2.4's stone template is green there), so the
+spawner subset must not ship. Everything was reverted byte-identical to 0.2.4:
+sources restored from the 0.2.3 package's unchanged `src/`/`data/`/`assets/`
+(recut slice changed only manifests), rebuilt package sha256
+`eca324071d0ea4710fb4888e013c5acb363c4bafd7ce06d393c6d0d82a28a121` (140,827 B,
+197 entries) re-measured; ladder re-run on the reverted tree forwarded (23 tests,
+clippy/fmt clean). Evidence kept in `../_shared/evidence/elevatorid-camo/`.
+
+### Coverage (delta from slice 7)
+
+| family | status |
+|---|---|
+| camouflage adoption/storage/drawing/reset | `tested then reverted` — adopt readout + screenshots + sound proven on candidate bytes, then reverted with the collision block below; **not in 0.2.4** |
+| travel while camouflaged / standing on camo'd or spawner elevator | `blocked(collision shape for BE-backed content blocks; no BlockPart shape override at 7ec3f5b)` — attempts 1–4 logged |
+| barrel-template route | `blocked(template facing already declared)` — attempt 5 EXIT:3 |
+| everything slice 7 tested (travel, colour, obstruction, arrival view/motion, sound, 16 recipes, 16 loot) | `tested` — unchanged 0.2.4 bytes; ladder re-run green on the restored tree |
+| arrow overlay/`show_arrow`, options GUI, XP, mob spawning, config file | `not ported` — unchanged gaps below |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(...)` above; re-gate at the next pin for a BlockPart
+   shape/collision override or a BE template whose declared shapes collide.
+2. **Arrow overlay / `show_arrow`** — client renderer.
+3. **Options GUI** (upstream's `useItemOn` else-branch) — menu/screen half; the
+   click now falls through, as in 0.2.4.
+4. **Config file** — switches remain constants.
+5. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not
+   expressed); fall-distance reset on arrival still not separately asserted.
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camouflage at the next pin, else the arrow overlay.** Gap line: above,
+gap 1 (`blocked(collision shape for BE-backed content blocks)`), then gap 2
+(`show_arrow`). Concrete assertion if a shape override lands: stand on a
+stone-camo'd elevator (parsed `ctl state` feet on its top, on_ground), jump-ride
+to the next (parsed arrival + teleport sound +1), screenshot the stone face from
+the side agreeing with the BE readout, `SELFTEST=camo` inverting the expected
+readout state must FAIL EXIT:1. If no shape surface lands, take the arrow:
+`show_arrow=true` vs `false` screenshot diff at `--offscreen` on the same placed
+elevator, with the rendered arrow pixels present/absent as the parsed assertion.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 9 — arrow overlay (show_arrow), 0.2.5 (2026-12-15, resume finish-only)
+
+**Class/tier:** content / **logic** (unchanged; the overlay itself is client rendering of a
+content state). Licence MIT, rank 0. This slice takes slice 8's gap 2 (**arrow overlay /
+`show_arrow`**); gap 1 (**camouflage**) stands `blocked(collision shape for BE-backed
+content blocks; trait:BlockPart has no shape override at 7ec3f5b)` — re-gate at the next pin.
+
+**Pin:** Horizon `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`, launcher
+0.2.110 in the campaign pin text (this slice's proof legs used the pin-built override
+launcher, logged). Adopted from the stopped 2026-12-14 session after re-verifying its logs
+(25 tests, builds ×2 identical, check/fits EXIT:0); resumed same candidate bytes.
+
+### Gate first (measured, logged before any edit)
+
+Full log: `../_shared/evidence/elevatorid-arrowoverlay/arrow-gate.log` (slot status: 5/5
+running, 10 waiting, no elevatorid orphan; clone `129614f8…`).
+
+- **Upstream:** `show_arrow` boolean state, default **true**
+  (`ElevatorBlockBase.java:33,57,66`), set only via the options GUI checkbox
+  (`ElevatorScreen.java:57-63`, visible when directional) → `SetArrowPacket.java:41`.
+  Render (`neoforge/.../ElevatorBakedModel.java:69-79`): iff `directional && show_arrow`,
+  append the standalone `elevatorid:arrow` model quads rotated by `facing.toYRot()`;
+  also drawn over a camo (`:81-94`). Geometry: one horizontal quad at y=16.1
+  (from [5,16.1,10] to [11,16.1,16], up face, texture rotation 270, "default south").
+- **Pin route chosen:** blockstate-variant models — binder predicates are comma
+  `key=value` clauses that must all match (`horizon-assets bind.rs:89-105,121`),
+  disjoint variants first, catch-all `""` last. No BE (slice-8 collision trap avoided),
+  stone template and collision untouched. `modify_baking_result` exists but is heavier;
+  BE submit rejected (BE template = collision loss).
+
+### What changed
+
+| file | change |
+|---|---|
+| `data/elevatorid/horizon/block/*.json` (16) | `show_arrow` boolean property, default `true` (upstream default) |
+| `assets/elevatorid/blockstates/*.json` (16) | variants: `directional=true,facing=<dir>,show_arrow=true` → arrow model per facing; `""` → existing cube |
+| `assets/elevatorid/models/block/elevator_<dye>_arrow_<dir>.json` (64, new) | cube + arrow quad element, generated by `tools/gen_arrow_models.py` (`--check` byte-stable) |
+| `src/arrival.rs` | `SHOW_ARROW_DEFAULT`, `arrow_shown(directional, show_arrow)`, `arrow_quad(facing)` (corner rotation), `arrow_texture_rotation(facing)` + 3 tests. `runtime.rs` untouched (ee6aa4ed…) |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.5 (verified unused) |
+
+**Rotation derivation (measured, not assumed):** quad corners rotate by the facing yaw
+((x,z) → (x·cos+z·sin, −x·sin+z·cos) rel centre) — positions verified in probe frames
+(north quad at north edge, west quad at east edge). Glyph orientation does **not** follow
+the corners (face UVs are axis-anchored): with constant texture rotation 270 every glyph
+pointed south. Measured mapping glyph_yaw = rotation+90 (270→south, 90→north, 0→west)
+gives `arrow_texture_rotation = (yaw+270) mod 360`; east then points east and west
+points west in probe frames (east apex screen-right, west apex screen-left, north
+apex up — camera looking north-down, screen-right = east).
+
+### In game (the leg, candidate bytes; resumed session + fresh PASS)
+
+`native-7ec3f5b-44e1688835a6` via pin-built launcher override (forwarded launcher EXIT:7
+logged, remote Nightly unsynced). Forwarded e2e EXIT:1 (GAME absent remotely, logged);
+`--offscreen` leg local. PASS run (`../_shared/evidence/elevatorid-arrowoverlay/e2e-pass.log`,
+`PASS` + `EXIT:0`): shown state `elevatorid:elevator_white[directional=true,facing=east,show_arrow=true]`,
+**dark_pixels=470**; hidden state `show_arrow=false`, **dark_pixels=108** — the false
+count is chat-overlay text strokes inside the crop (vision-verified no glyph; counts
+13/117/108 across runs, never asserted alone). Vision read back by the agent:
+true frame shows the black arrow glyph apex-right (east) on the white top face;
+false frame shows a plain top face. Vision and counts agree.
+Travel unchanged in the same run: sound jump 0→1, sneak 1→2, plain control +0;
+velocity capture vx=0.1532167942105397, arrival vx=0.08365135562366775, rest
+x=0.8963939881791302 z=0.5 (inside slice-4 bands); 16/16 recipes; 16/16 loot with stone
+differential; unknown-id refusal parsed on the control game (setblock refused →
+`minecraft:stone`; give → `unknown item`, count 0).
+Fail-capability: `SELFTEST=arrow` FAIL + `EXIT:1` (`expected 0 arrow pixels…, saw 364`);
+`SELFTEST=loot` and `SELFTEST=sound` each FAIL + `EXIT:1` at their own assertions.
+
+### Coverage (delta from slice 8)
+
+| family | status |
+|---|---|
+| arrow overlay (`show_arrow` state + drawn arrow) | `tested` — variant models at 7ec3f5b; PASS run screenshot vision (east apex right on shown, none on hidden) + counts 470 vs 108; `SELFTEST=arrow` fails at 364px |
+| arrow direction per facing | `tested` — probe frames north apex-up, west apex-left, east apex-right (south = rest pose rotation 270) |
+| camouflage | `blocked(collision shape for BE-backed content blocks; no BlockPart shape override at 7ec3f5b)` — unchanged from slice 8, re-gate at next pin |
+| everything slices 3–7 tested (travel, colour, obstruction, arrival view/motion, sound, 16 recipes, 16 loot) | `tested` — same PASS run on 0.2.5 bytes |
+| options GUI (incl. the hide-arrow checkbox), XP, mob spawning, config file | `not ported` — `show_arrow` is settable by setblock/command, as `directional` was in slice 3 |
+
+### Ladder (build-slots; forwarded first per step, queue named)
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests (red) | forwarded | 7 passed, **2 failed** (`todo!()` arrow gate/quad); rotation test then **1 failed** (`todo!()`) | `sdk-test-red-forwarded.log`, `sdk-test-red2-forwarded.log` |
+| tests | forwarded | **26 passed**, `EXIT:0` | `sdk-test3.log` |
+| clippy / fmt | forwarded | exit 0, 0 warnings / clean (one `assertions_on_constants` fix) | `sdk-clippy2.log`, `sdk-fmt.log` |
+| package build ×2 | forwarded | byte-identical, sha `bf8dec0d…a296666` | `sdk-build3.log`, `sdk-build-second3.log` |
+| check / fits | forwarded | `0.2.5 native-1/7ec3f5b…`, `7ec3f5b made for`, EXIT:0 | `sdk-check3.log` |
+| verify package | local checker | `1/1`, 26 tests line, `EXIT:0` | slice report |
+| game build | forwarded **failed** EXIT:7 (remote Nightly unsynced, logged ×3) → scoped-local pinbuilt override, `--pin-isolated` | `native-7ec3f5b-44e1688835a6` EXIT:0 | `launcher-build-forwarded3.log`, `launcher-build4.log` |
+| e2e PASS | forwarded **failed** (GAME absent remotely) → local (`--offscreen`) | **PASS + `EXIT:0`** full line incl. arrow true/false | `e2e-pass.log`, `shots/arrow-{true,false}.png` |
+| e2e selftests | local (same route) | `SELFTEST=arrow`/`loot`/`sound` each **FAIL + `EXIT:1`** | `e2e-selftest-{arrow,loot,sound}.log` |
+| log / slice gates | local | exit 0 both forms (see slice report) | — |
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.5**, **171,832 B**, sha256
+`bf8dec0d6fec6a3d648c6946b6efe1384d31179f43e85522d31193154a296666`, **261 entries**, no
+`Cargo.lock`. Changelog 0.2.5: directional elevators now draw their arrow (the
+`show_arrow` state, default true, settable like `directional`); the arrow points
+along the elevator's facing — proven in game (shown/hidden screenshots with east
+apex, pixel counts, travel/sound/velocity/recipes/loot legs green in the same run).
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(collision shape for BE-backed content blocks; no BlockPart
+   shape override at 7ec3f5b)`; re-gate at the next pin.
+2. **Options GUI** — including the hide-arrow checkbox itself; `show_arrow` is
+   settable by setblock/command only.
+3. **Config file** — switches remain constants.
+4. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not
+   expressed); fall-distance reset on arrival still not separately asserted.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Options GUI (the screen upstream's `useItemOn` else-branch opens), or re-gate
+camouflage if a pin lands a shape override first.** Gap line: above, gap 2 (options
+GUI) / gap 1 (camo re-gate). Concrete assertion for the GUI: right-click a plain
+elevator with an empty/non-block hand, assert the screen opens (parsed `ctl screen`
+with the directional toggle + hide-arrow checkbox present), flip `show_arrow` in
+the GUI and assert the parsed block state changes and the arrow disappears in a
+screenshot — `SELFTEST=gui` expecting the old state must FAIL EXIT:1. If a shape
+override lands first, camouflage assertion is slice 8's (stand on camo'd elevator,
+ride, screenshot agrees with readout).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port

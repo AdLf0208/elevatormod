@@ -12,11 +12,15 @@
     },
     "directional": {
       "type": "boolean"
+    },
+    "show_arrow": {
+      "type": "boolean"
     }
   },
   "default_state": {
     "facing": "north",
-    "directional": "false"
+    "directional": "false",
+    "show_arrow": "true"
   },
   "properties": {
     "hardness": 0.8,

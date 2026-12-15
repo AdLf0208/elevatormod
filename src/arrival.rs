@@ -15,6 +15,53 @@ pub const RESET_PITCH_DIRECTIONAL: bool = true;
 /// `resetPitchNormal`: a plain landing keeps the pitch the player arrived with (upstream default).
 pub const RESET_PITCH_NORMAL: bool = false;
 
+/// `SHOW_ARROW`'s default: a directional elevator shows its arrow unless the
+/// options screen hid it (upstream `ElevatorBlockBase.java:57`).
+pub const SHOW_ARROW_DEFAULT: bool = true;
+
+/// Whether an elevator draws its arrow: only a directional one that has not
+/// hidden it (upstream `ElevatorBakedModel.java:71`).
+pub fn arrow_shown(directional: bool, show_arrow: bool) -> bool {
+    directional && show_arrow
+}
+
+/// The arrow quad's corners in texels (from, to in x/z), rotated to `facing`:
+/// the carried model lays one horizontal quad just above the block in its
+/// south half, and upstream rotates it by the facing yaw around the centre.
+/// The arrow face's texture rotation for `facing`, in degrees: the carried
+/// model's 270 points the glyph south on its rest quad, and each facing turn
+/// rotates the texture with the quad so the glyph points along the facing.
+pub fn arrow_texture_rotation(facing: Facing) -> u16 {
+    // Measured in game (probe5/6): texture rotation r points the glyph at
+    // yaw r+90 (270->south, 90->north, 0->west), so point along the facing.
+    ((facing.yaw() as i32 + 270).rem_euclid(360)) as u16
+}
+
+pub fn arrow_quad(facing: Facing) -> ([f32; 2], [f32; 2]) {
+    // The carried arrow model's quad in its south-facing rest pose.
+    let from = [5.0, 10.0];
+    let to = [11.0, 16.0];
+    let centre = [8.0, 8.0];
+    // Quarter turns by the facing yaw (exact, no trig): south 0, west 90,
+    // north 180, east 270 — (x, z) -> (x cos + z sin, -x sin + z cos).
+    let rotate = |point: [f32; 2]| {
+        let rel = [point[0] - centre[0], point[1] - centre[1]];
+        let turned = match facing {
+            Facing::South => rel,
+            Facing::West => [rel[1], -rel[0]],
+            Facing::North => [-rel[0], -rel[1]],
+            Facing::East => [-rel[1], rel[0]],
+        };
+        [centre[0] + turned[0], centre[1] + turned[1]]
+    };
+    let a = rotate(from);
+    let b = rotate(to);
+    (
+        [a[0].min(b[0]), a[1].min(b[1])],
+        [a[0].max(b[0]), a[1].max(b[1])],
+    )
+}
+
 /// One of the four horizontal directions a directional elevator can face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Facing {
@@ -161,6 +208,37 @@ mod tests {
             [0.25, 0.0, -0.18],
             "one bad axis does not stop the other"
         );
+    }
+
+    #[test]
+    fn only_a_directional_elevator_with_the_arrow_shown_draws_one() {
+        assert!(arrow_shown(true, true));
+        assert!(!arrow_shown(true, false), "a hidden arrow does not draw");
+        assert!(
+            !arrow_shown(false, true),
+            "a plain elevator has no arrow to show"
+        );
+        assert!(!arrow_shown(false, false));
+        assert!(
+            arrow_shown(true, SHOW_ARROW_DEFAULT),
+            "upstream defaults show_arrow to true"
+        );
+    }
+
+    #[test]
+    fn the_arrow_texture_turns_with_the_facing() {
+        assert_eq!(arrow_texture_rotation(Facing::South), 270);
+        assert_eq!(arrow_texture_rotation(Facing::West), 0);
+        assert_eq!(arrow_texture_rotation(Facing::North), 90);
+        assert_eq!(arrow_texture_rotation(Facing::East), 180);
+    }
+
+    #[test]
+    fn the_arrow_quad_rotates_with_the_facing() {
+        assert_eq!(arrow_quad(Facing::South), ([5.0, 10.0], [11.0, 16.0]));
+        assert_eq!(arrow_quad(Facing::West), ([10.0, 5.0], [16.0, 11.0]));
+        assert_eq!(arrow_quad(Facing::North), ([5.0, 0.0], [11.0, 6.0]));
+        assert_eq!(arrow_quad(Facing::East), ([0.0, 5.0], [6.0, 11.0]));
     }
 
     #[test]

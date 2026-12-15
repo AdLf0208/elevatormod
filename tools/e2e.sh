@@ -84,6 +84,7 @@
 # cumulative exact. Stone at the same spot is the differential: cobblestone x1 and no
 # elevator change. SELFTEST=loot rotates the expected id one colour on (white expects
 # orange) and must FAIL at the first colour. Creative is restored afterwards.
+#
 set -euo pipefail
 
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
@@ -500,6 +501,66 @@ ctl command "execute in minecraft:the_end run gamemode creative @s" >/dev/null
 ctl command "clear @s"
 ctl wait 5
 
+echo "== arrow overlay: directional+show_arrow draws the arrow on top, hidden shows none =="
+# Gate (evidence/elevatorid-arrowoverlay/arrow-gate.log): upstream appends the
+# standalone arrow model (one quad just above the block, rotated by facing) iff
+# directional && show_arrow. At this pin it is a blockstate variant model (cube +
+# arrow quad); the state readback proves the variant key, the screenshots (read
+# back by the agent after the run) prove the drawing, and near-black pixel counts
+# in the top-face crop corroborate. SELFTEST=arrow expects zero arrow pixels on
+# the shown elevator and must FAIL naming the observed count.
+SHOTDIR=$CLONE/ports/_shared/evidence/elevatorid-arrowoverlay/shots
+mkdir -p "$SHOTDIR"
+arrow_pixels() { # file -> near-black pixels in the central crop (the arrow glyph)
+    python3 - "$1" <<'ARROWPY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+crop = im.crop((int(w*0.4), int(h*0.35), int(w*0.6), int(h*0.65)))
+px = list(crop.getdata())
+print(sum(1 for r, g, b in px if r < 30 and g < 30 and b < 30))
+ARROWPY
+}
+ctl command "execute in minecraft:the_end run setblock 12 66 -6 minecraft:glowstone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 10 66 -6 elevatorid:elevator_white[directional=true,facing=east,show_arrow=true]" >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  shown state: $state"
+case "$state" in *directional=true*) ;; *) fail "the shown elevator lost directional=true: $state" ;; esac
+case "$state" in *"show_arrow=true"*) ;; *) fail "the shown elevator lost show_arrow=true: $state" ;; esac
+case "$state" in *"facing=east"*) ;; *) fail "the shown elevator lost facing=east: $state" ;; esac
+ctl command "execute in minecraft:the_end run tp @s 10.5 68 -4.5" >/dev/null
+ctl wait 10
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 10
+ctl screenshot "$SHOTDIR/arrow-true.png" >/dev/null
+true_px=$(arrow_pixels "$SHOTDIR/arrow-true.png")
+echo "  arrow-true screenshot: $SHOTDIR/arrow-true.png dark_pixels=$true_px"
+ctl command "execute in minecraft:the_end run setblock 10 66 -6 elevatorid:elevator_white[directional=true,facing=east,show_arrow=false]" >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  hidden state: $state"
+case "$state" in *"show_arrow=false"*) ;; *) fail "the hidden elevator lost show_arrow=false: $state" ;; esac
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 10
+ctl screenshot "$SHOTDIR/arrow-false.png" >/dev/null
+false_px=$(arrow_pixels "$SHOTDIR/arrow-false.png")
+echo "  arrow-false screenshot: $SHOTDIR/arrow-false.png dark_pixels=$false_px"
+if [ "$SELFTEST" = arrow ]; then
+    [ "$true_px" = 0 ] || fail "SELFTEST: expected 0 arrow pixels on the shown elevator, saw $true_px (the arrow is drawn)"
+else
+    [ "$true_px" -ge 50 ] || fail "the shown elevator drew no arrow (dark_pixels=$true_px, expected >=50)"
+    # False-frame dark pixels are chat-overlay text strokes inside the crop
+    # (measured 13 and 117 across runs, no glyph visible in either frame; the
+    # vision read is primary). The shown glyph count must dwarf that noise.
+    [ "$false_px" -lt $((true_px / 2)) ] || fail "the hidden elevator still drew an arrow (dark_pixels=$false_px vs shown $true_px)"
+fi
+ctl command "execute in minecraft:the_end run setblock 12 66 -6 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:air" >/dev/null
+ctl wait 5
+
 if [ -n "$CONTROL_GAME" ]; then
     [ -x "$CONTROL_GAME" ] || fail "missing control game: $CONTROL_GAME"
     ctl quit >/dev/null 2>&1 || true
@@ -534,6 +595,6 @@ ctl quit >/dev/null 2>&1 || true
 trap - EXIT
 sleep 1
 rm -rf "$SCRATCH" 2>/dev/null || true
-echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator"
+echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator, the directional arrow overlay draws on show_arrow=true and not on false (screenshots + pixel counts)"
 [ -n "$CONTROL_GAME" ] && echo "PASS: differential on an unmodified game stayed at 64"
 echo "EXIT:0"

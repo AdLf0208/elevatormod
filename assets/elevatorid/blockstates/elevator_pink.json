@@ -1,5 +1,17 @@
 {
   "variants": {
+    "directional=true,facing=north,show_arrow=true": {
+      "model": "elevatorid:block/elevator_pink_arrow_north"
+    },
+    "directional=true,facing=east,show_arrow=true": {
+      "model": "elevatorid:block/elevator_pink_arrow_east"
+    },
+    "directional=true,facing=south,show_arrow=true": {
+      "model": "elevatorid:block/elevator_pink_arrow_south"
+    },
+    "directional=true,facing=west,show_arrow=true": {
+      "model": "elevatorid:block/elevator_pink_arrow_west"
+    },
     "": {
       "model": "elevatorid:block/elevator_pink"
     }
