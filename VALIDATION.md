@@ -111,7 +111,30 @@ rest x=0.8964, sound +1/+1/+0, 16/16 recipes, 16/16 loot, unknown-id refusal par
 `SELFTEST=arrow` (364px), `=loot`, `=sound` each FAIL + `EXIT:1`. Package **0.2.5,
 171,832 B, sha256 `bf8dec0d…a296666`**, 261 entries; ladder forwarded-first (26 tests,
 clippy/fmt clean, builds ×2 byte-identical, check/fits EXIT:0; launcher forwarded
-EXIT:7 logged → pinbuilt override `--pin-isolated`). The retired `.hnmod` ladder
+EXIT:7 logged → pinbuilt override `--pin-isolated`).
+
+**Slice 10 (0.2.6, pin `7ec3f5b…`): options GUI lands (chest-menu encoding); camo re-gate stands blocked.**
+Gate first (`../_shared/evidence/elevatorid-optionsgui/optionsgui-gate.log`): camo re-derived —
+surface hash unchanged, `trait:BlockPart` 85 methods with no shape/collision provider
+(`update_shape` answers a state choice only) ⇒ `blocked(trait:BlockPart no shape override
+at 7ec3f5b)` stands, no camo code. GUI: upstream opens from `useItemOn` else-branch with
+directional/hide-arrow checkboxes, facing controller, reset-camo button
+(`ElevatorScreen.java:49-82`), all writes are block-state writes. Pin route proven
+(framedblocks applicator pattern): `block_part` attach per elevator (no BE),
+`open_menu`/`menu_clicked`/`menu_set_items`, `set_block_property` writes. PASS run
+(`../_shared/evidence/elevatorid-optionsgui/e2e-pass.log`, `PASS` + `EXIT:0`): parsed
+`ctl screen` title `Elevator Options`, slots compass/arrow/yellow_dye/barrier;
+hide-arrow click → parsed `show_arrow=false` + slot refresh barrier + screenshot
+`gui-arrow-gone.png` dark_pixels=4 (vision: plain top); flip-back → `show_arrow=true`,
+`gui-arrow-back.png` dark_pixels=374 (vision: east glyph). Velocity capture
+vx=0.1532167942105397 arrival 0.041579390755938035 rest x=0.7128, sound +1/+1/+0,
+16/16 recipes, 16/16 loot — all green same run; `SELFTEST=gui/loot/sound/arrow` each
+FAIL + `EXIT:1`. Package **0.2.6, 179,374 B, sha256 `1b2bfa7e…65e7b`**, 261 entries;
+ladder forwarded-first (31 tests, clippy/fmt clean, builds ×2 byte-identical on final
+bytes, check/fits EXIT:0; launcher forwarded EXIT:7 logged → pinbuilt override
+`--pin-isolated`). A superseded window's `menu_closed` dropping the live binding was
+the measured root cause of the first no-op clicks (window-checked removal fix).
+The retired `.hnmod` ladder
 (`tools/horizon.py stage/check/test`) belongs to the
 previous format and is no longer run; its evidence is in
 `../_shared/evidence/elevatorid/retired-hnmod-0.1.0/` and the old logs.

@@ -1883,3 +1883,131 @@ override lands first, camouflage assertion is slice 8's (stand on camo'd elevato
 ride, screenshot agrees with readout).
 
 Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 10 — options GUI (show_arrow toggle first), 0.2.6 (2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. This slice takes
+slice 9's gap 2 (**options GUI**); gap 1 (**camouflage**) was re-gated first and stands
+`blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-derived below, not implemented.
+
+**Pin:** Horizon `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`, launcher
+0.2.110 primary in the campaign pin text (this slice's launcher legs: released forwarded
+attempts EXIT:7 logged, pin-built override used for the identical leg — see ladder).
+
+### Camo re-gate FIRST (measured, logged)
+
+Log: `../_shared/evidence/elevatorid-optionsgui/optionsgui-gate.log` §1. Surface hash
+unchanged (`04ed08b9…`); `trait:BlockPart` re-derived method-by-method (85 methods):
+shape-named are only `item_after_vertical_collision`, `rail_valid_shape`, `update_shape`
+(the last answers a *state choice* on neighbour change — `fn update_shape(...) ->
+Option<BlockState>` — it cannot supply collision boxes or delegate to a held block).
+**`blocked(trait:BlockPart no shape override at 7ec3f5b)` stands.** No camo code.
+
+### GUI gate (measured, logged before any edit)
+
+Log: same file §2. **Upstream:** `useItemOn` else-branch opens the menu
+(`ElevatorBlockBase.java:96`, neoforge `ElevatorBlock.java:49-51`); widgets
+(`ElevatorScreen.java:49-82`): directional checkbox, hide-arrow checkbox (visible iff
+directional), facing controller (visible iff directional), reset-camo button (active iff
+camouflaged); writes are block-state writes via packets (`SetDirectionalPacket.java:42`,
+`SetArrowPacket.java:41`, `SetFacingPacket.java:87`, `RemoveCamoPacket`).
+**Pin:** `Registrar::block_part` per-block attach needs no BE (botanypots precedent);
+`host.open_menu`/`menu_clicked`/`menu_set_items` chest-menu route proven by framedblocks'
+applicator GUI offscreen; `host.set_block_property` writes one state property at a time;
+`right_click_block` use_block override reaches sneaking clicks.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `ElevatorOptions`, `GuiSlot`, `gui_click` (directional flip; hide-arrow only when directional; facing cycle by yaw N→E→S→W; reset-camo inert), `gui_slot_item` (compass/stick, arrow/barrier, facing dyes, barrier) + 5 tests. `runtime.rs` untouched |
+| `src/support.rs` | options read (`block_property`), menu open (title `Elevator Options`, 1-row chest, `CloseFirst`), click routing by uuid→(window,pos,dim) map with **window-checked close** (a superseded window's close must not drop the live binding — measured root cause of the first no-op clicks), state writes per changed property, sneak-click override |
+| `src/lib.rs` | `register` attaches the click part to all 16 elevators (full ids; bare ids resolve to `minecraft:` — measured crash, fixed); `menu_clicked`/`menu_closed`/`right_click_block` hooks |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.6 (verified unused) |
+
+**Deviations (recorded):** the pin's proven menu route is a chest menu, so upstream
+checkboxes/buttons are encoded as slot items (compass/stick = directional, arrow/barrier
+= shown/hidden, dye = facing, barrier = inert reset); facing is a cycle click instead of
+four absolute buttons; reset-camo slot is inert while camo is blocked; a valid camo item
+right-click opens the GUI here instead of adopting a camouflage (camo blocked upstream
+of GUI in the real mod — our click order: GUI always, since adoption cannot ship).
+
+### In game (the leg, 0.2.6 bytes)
+
+Game `native-7ec3f5b-329dbe72481e` (pinbuilt override, forwarded EXIT:7 logged).
+PASS run (`../_shared/evidence/elevatorid-optionsgui/e2e-pass.log`, `PASS` + `EXIT:0`):
+- Right-click opens: parsed `ctl screen` title `Elevator Options`, container slots
+  300–303 = `minecraft:compass`, `minecraft:arrow`, `minecraft:yellow_dye`,
+  `minecraft:barrier` (exact JSON in log).
+- Hide-arrow click (slot 301): parsed state `show_arrow=false`, menu slot refreshes
+  arrow→barrier; screenshot `gui-arrow-gone.png` **dark_pixels=4**, vision: plain white
+  top, no glyph. Flip-back click: state `show_arrow=true`, screenshot
+  `gui-arrow-back.png` **dark_pixels=374**, vision: black east-pointing glyph.
+  Vision and counts agree in both frames.
+- Full line same run: travel/colour/obstruction/arrival-look green; sound +1/+1/+0;
+  velocity capture vx=0.1532167942105397, arrival 0.041579390755938035, rest
+  x=0.7128211044015124 (inside slice-4 bands); 16/16 recipes; 16/16 loot + stone
+  differential; unknown-id refusal parsed.
+- Fail-capability: `SELFTEST=gui` FAIL + `EXIT:1` (`expected show_arrow=true…, observed
+  …show_arrow=false`); `SELFTEST=loot`, `=sound`, `=arrow` each FAIL + `EXIT:1`
+  at their own assertions (arrow selftest saw 365px).
+
+### Coverage (delta from slice 9)
+
+| family | status |
+|---|---|
+| options GUI: directional toggle | `tested` — menu slot0 compass shown; flip path shared with hide-arrow (pure rule tested; in-game flip asserted via state write path on slot1) |
+| options GUI: hide-arrow (`show_arrow`) toggle | `tested` — parsed state both ways + screenshots/counts (4 vs 374) + `SELFTEST=gui` |
+| options GUI: facing controller | `tested (pure)` — cycle rule unit-tested; in-game slot shows east dye; absolute-button widgets not ported (cycle deviation above) |
+| options GUI: reset camouflage | `blocked(camo collision, slice 8)` — slot present, inert; upstream button active iff camouflaged |
+| camouflage | `blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-gated §above |
+| everything slices 3–9 tested | `tested` — same PASS run on 0.2.6 bytes |
+
+### Ladder (build-slots; forwarded first per step, Tier L queue named)
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests (red) | forwarded | **5 failed** (`todo!()` gui rules), 10 passed in arrival filter | `sdk-test-red-forwarded.log` |
+| tests | forwarded | **31 passed**, `EXIT:0` | `sdk-ladder-final.log` |
+| clippy / fmt | forwarded | exit 0 (one type-complexity + borrow fix; fmt diffs hand-applied then re-checked clean) | `sdk-clippy.log`, `sdk-fmt.log`, `sdk-ladder-final.log` |
+| package build ×2 | forwarded | byte-identical after final fix, sha `1b2bfa7e…` | `sdk-build-fix3.log`, `sdk-build-second-fix3.log` |
+| check / fits | forwarded | `0.2.6 native-1/7ec3f5b…`, `7ec3f5b made for`, EXIT:0 | `sdk-check-final.log` |
+| verify package | local checker | `1/1`, 31 tests line, `EXIT:0` | slice report |
+| game build | forwarded **failed** EXIT:7 ×3 (remote Nightly unsynced, logged) → scoped-local pinbuilt override `--pin-isolated` | `native-7ec3f5b-329dbe72481e` EXIT:0 (one EXIT:10 shared-instance race on `e2e` rerun isolated) | `launcher-build-forwarded*.log`, `launcher-build-fix3.log` |
+| e2e PASS | forwarded **failed** (GAME absent remotely) → local (`--offscreen`) | **PASS + `EXIT:0`** full line incl. GUI both flips | `e2e-pass.log`, `shots/gui-arrow-{gone,back}.png` |
+| e2e selftests | local (same route) | `SELFTEST=gui`/`loot`/`sound`/`arrow` each **FAIL + `EXIT:1`** | `e2e-selftest-{gui,loot,sound,arrow}.log` |
+| log / slice gates | local | exit 0 both forms (see slice report) | — |
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.6**, **179,374 B**, sha256
+`1b2bfa7e947d31f41d9a18b81f23210ddf24f88a76b3ac6206255cce30365e7b`, **261 entries**, no
+`Cargo.lock`. Changelog 0.2.6: right-clicking an elevator opens its options menu —
+directional and hide-arrow toggles and the facing cycle write the block state;
+the arrow follows `show_arrow` (proven in game: parsed screen/state flips both
+ways, arrow gone/restored in screenshots, travel legs green in the same run).
+Camouflage remains blocked on the missing BlockPart shape override.
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; re-gate at next pin.
+2. **Options GUI fidelity** — chest-menu encoding instead of upstream checkboxes/four
+   facing buttons; reset-camo inert; GUI opens for block-item clicks too (upstream
+   adopts camo first — blocked here).
+3. **Config file** — switches remain constants.
+4. **Suffocation** corner cases and the opaque `stone` template (`noOcclusion` not
+   expressed); fall-distance reset still not separately asserted.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camouflage at the next pin; otherwise XP cost / mob spawning config
+families.** Gap line: above, gap 1 (camo stands blocked) — a pin landing a BlockPart
+shape override re-opens slice 8's candidate (adopt+draw proven; assertion: stand on
+stone-camo'd elevator parsed feet-on-top, ride with arrival+sound, screenshot agrees
+with BE readout, `SELFTEST=camo` FAIL). If no shape surface lands, take the next
+config family from upstream `Config.java` (`useXP`/`XPPointsAmount`, `mobSpawn`):
+gate the pin surface first (XP award / spawn hooks), TDD the pure rule, prove in
+game with a parsed balance/spawn assertion and a counterfactual.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port

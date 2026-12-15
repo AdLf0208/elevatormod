@@ -561,6 +561,78 @@ ctl command "execute in minecraft:the_end run setblock 12 66 -6 minecraft:air" >
 ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:air" >/dev/null
 ctl wait 5
 
+echo "== options GUI: right-click opens it, hide-arrow toggle flips the state =="
+# Gate (evidence/elevatorid-optionsgui/optionsgui-gate.log): upstream opens the
+# options screen from useItemOn's else-branch; ours opens the chest-menu
+# encoding from the elevator click part. Parsed ctl screen proves title/slots;
+# a click-slot flip proves the write path (parsed state + menu refresh), and
+# screenshots prove the arrow follows. SELFTEST=gui expects show_arrow to stay
+# true after the flip click and must FAIL naming the observed state.
+ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 12 66 -6 minecraft:glowstone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 10 66 -6 elevatorid:elevator_white[directional=true,facing=east,show_arrow=true]" >/dev/null
+ctl wait 15
+ctl command "execute in minecraft:the_end run tp @s 10.5 68 -4.5" >/dev/null
+ctl wait 10
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+screen_json=$(ctl screen)
+echo "  screen: $screen_json"
+case "$screen_json" in *"Elevator Options"*) ;; *) fail "the options menu did not open with its title (screen: $screen_json)" ;; esac
+slot_item() { ctl screen | jq -r --argjson n "$1" '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[$n].item // "none"'; }
+s0=$(slot_item 0); s1=$(slot_item 1); s2=$(slot_item 2); s3=$(slot_item 3)
+echo "  menu slots[0..3]: $s0 $s1 $s2 $s3"
+[ "$s0" = "minecraft:compass" ] || fail "slot0 directional indicator is $s0, expected minecraft:compass"
+[ "$s1" = "minecraft:arrow" ] || fail "slot1 hide-arrow indicator is $s1, expected minecraft:arrow (shown)"
+[ "$s3" = "minecraft:barrier" ] || fail "slot3 reset-camo indicator is $s3, expected minecraft:barrier"
+hide_slot=$(ctl screen | jq -r '[.slots[] | select(.item == "minecraft:arrow")] | first | .slot // -1')
+[ "$hide_slot" != "-1" ] || fail "no arrow-item slot to click in the options menu"
+ctl click-slot "$hide_slot" >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after hide-arrow click: $state"
+if [ "$SELFTEST" = gui ]; then
+    case "$state" in *"show_arrow=true"*) ;; *) fail "SELFTEST: expected show_arrow=true after the flip click, observed $state" ;; esac
+fi
+case "$state" in *"show_arrow=false"*) ;; *) fail "the GUI flip did not hide the arrow: $state" ;; esac
+s1_after=$(slot_item 1)
+echo "  menu slot1 after flip: $s1_after"
+[ "$s1_after" = "minecraft:barrier" ] || fail "the menu did not refresh after the flip (slot1=$s1_after)"
+ctl close >/dev/null
+ctl wait 5
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 10
+ctl screenshot "$SHOTDIR/gui-arrow-gone.png" >/dev/null
+gone_px=$(arrow_pixels "$SHOTDIR/gui-arrow-gone.png")
+echo "  gui-arrow-gone screenshot: $SHOTDIR/gui-arrow-gone.png dark_pixels=$gone_px (shown control was 470/364)"
+[ "$gone_px" -lt 235 ] || fail "the arrow is still drawn after the GUI flip (dark_pixels=$gone_px)"
+echo "== options GUI: flip back restores the arrow =="
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+screen_json=$(ctl screen)
+echo "  screen reopened: $screen_json"
+echo "  (flipping back via the same slot $hide_slot)"
+ctl click-slot "$hide_slot" >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after flip-back click: $state"
+case "$state" in *"show_arrow=true"*) ;; *) fail "the flip-back click did not restore the arrow: $state" ;; esac
+ctl close >/dev/null
+ctl wait 5
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 10
+ctl screenshot "$SHOTDIR/gui-arrow-back.png" >/dev/null
+back_px=$(arrow_pixels "$SHOTDIR/gui-arrow-back.png")
+echo "  gui-arrow-back screenshot: $SHOTDIR/gui-arrow-back.png dark_pixels=$back_px"
+[ "$back_px" -ge 100 ] || fail "the arrow did not return after the flip-back (dark_pixels=$back_px)"
+ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 12 66 -6 minecraft:air" >/dev/null
+ctl wait 5
+
 if [ -n "$CONTROL_GAME" ]; then
     [ -x "$CONTROL_GAME" ] || fail "missing control game: $CONTROL_GAME"
     ctl quit >/dev/null 2>&1 || true
@@ -595,6 +667,6 @@ ctl quit >/dev/null 2>&1 || true
 trap - EXIT
 sleep 1
 rm -rf "$SCRATCH" 2>/dev/null || true
-echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator, the directional arrow overlay draws on show_arrow=true and not on false (screenshots + pixel counts)"
+echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator, the directional arrow overlay draws on show_arrow=true and not on false (screenshots + pixel counts), and the options GUI flips show_arrow with parsed state/screenshot proof both ways"
 [ -n "$CONTROL_GAME" ] && echo "PASS: differential on an unmodified game stayed at 64"
 echo "EXIT:0"

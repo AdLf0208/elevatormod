@@ -1,11 +1,11 @@
-# Package receipt — elevatorid 0.2.5
+# Package receipt — elevatorid 0.2.6
 
 | field | value |
 |---|---|
-| version | `0.2.5` |
+| version | `0.2.6` |
 | file | `elevatorid.hmod` |
-| bytes | 171,832 |
-| sha256 | `bf8dec0d6fec6a3d648c6946b6efe1384d31179f43e85522d31193154a296666` |
+| bytes | 179,374 |
+| sha256 | `1b2bfa7e947d31f41d9a18b81f23210ddf24f88a76b3ac6206255cce30365e7b` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` |

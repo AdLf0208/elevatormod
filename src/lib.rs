@@ -28,7 +28,11 @@ pub mod support;
 
 use std::sync::Mutex;
 
-use mod_api::{self, Hooks, PlayerJumpEvent, PlayerToggleSneakEvent, ServerHost, ServerTickEvent};
+use mod_api::{
+    self, BlockPart, Flow, Hooks, HostSide, InteractionResult, MenuClickedEvent, MenuClosedEvent,
+    PlayerJumpEvent, PlayerToggleSneakEvent, Registrar, RegistrationContext, RightClickBlockEvent,
+    ServerHost, ServerTickEvent, UseItemOnEvent, UseWithoutItemEvent,
+};
 
 use crate::support::Travel;
 
@@ -40,6 +44,34 @@ struct Mod {
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
+    /// The click part on every elevator block: a right click opens its
+    /// options menu (upstream's `useItemOn` else-branch).
+    fn register(&self, registrar: &mut dyn Registrar, _context: &RegistrationContext) {
+        for dye in support::ELEVATOR_BLOCKS {
+            let block = registrar.block_key(dye);
+            registrar.block_part(block, ElevatorClick);
+        }
+    }
+
+    /// A sneaking click must still reach an elevator's part, or the game's
+    /// sneak skip eats the options click before it is asked.
+    fn right_click_block(&self, host: HostSide<'_>, event: &mut RightClickBlockEvent<'_>) -> Flow {
+        if let HostSide::Server(server) = host {
+            support::elevator_use_while_sneaking(server, event);
+        }
+        Flow::Continue
+    }
+
+    /// An options-menu click: flip the bound elevator's toggle.
+    fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
+        support::on_menu_clicked(host, event);
+    }
+
+    /// An options-menu close: forget its binding.
+    fn menu_closed(&self, _host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
+        support::on_menu_closed(event);
+    }
+
     /// A guest's accepted movement made the server jump them from the ground: the exact up edge.
     fn player_jump(&self, host: &mut dyn ServerHost, event: &mut PlayerJumpEvent<'_>) {
         support::on_jump(&self.travel, host, event.player);
@@ -57,5 +89,28 @@ impl Hooks for Mod {
     /// The end of a running server tick: read each queued player's column and ride it.
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         support::on_server_tick(&self.travel, host, event);
+    }
+}
+
+/// The elevators' click part: a right click (item in hand or empty) opens the
+/// elevator's options menu.
+struct ElevatorClick;
+
+#[mod_api::horizon_part]
+impl BlockPart for ElevatorClick {
+    fn use_item_on(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut UseItemOnEvent<'_>,
+    ) -> Option<InteractionResult> {
+        support::open_elevator_menu(host, event.click)
+    }
+
+    fn use_without_item(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut UseWithoutItemEvent<'_>,
+    ) -> Option<InteractionResult> {
+        support::open_elevator_menu(host, event.click)
     }
 }

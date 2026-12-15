@@ -14,11 +14,14 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use mod_api::{
-    BlockShapeKind, GameMode, Host, LevelRef, ServerHost, ServerTickEvent, ServerTickPhase,
-    SoundSource,
+    BlockClick, BlockShapeKind, GameMode, Host, Identifier, InteractionResult, ItemStack, LevelRef,
+    MenuClickedEvent, MenuReplace, MenuSlotBacking, RightClickBlockEvent, ServerHost,
+    ServerTickEvent, ServerTickPhase, SoundSource, Text, TriState,
 };
 
-use crate::arrival::{Facing, Look, arrival, arrival_velocity};
+use crate::arrival::{
+    ElevatorOptions, Facing, GuiSlot, Look, arrival, arrival_velocity, gui_click, gui_slot_item,
+};
 use crate::runtime::{Target, World, plan, travel_position};
 /// One tick of cooldown between a player's travels. Upstream has none, but a held jump would
 /// otherwise climb again on landing at the target (the retired 0.1.0 bundle's constant).
@@ -246,6 +249,191 @@ impl World for Column<'_> {
                         && b[5] >= 0.999
                 })
             })
+    }
+}
+
+/// The sixteen elevator blocks (full ids; `block_key` does not prefix ours),
+/// for attaching the options part.
+pub const ELEVATOR_BLOCKS: [&str; 16] = [
+    "elevatorid:elevator_white",
+    "elevatorid:elevator_orange",
+    "elevatorid:elevator_magenta",
+    "elevatorid:elevator_light_blue",
+    "elevatorid:elevator_yellow",
+    "elevatorid:elevator_lime",
+    "elevatorid:elevator_pink",
+    "elevatorid:elevator_gray",
+    "elevatorid:elevator_light_gray",
+    "elevatorid:elevator_cyan",
+    "elevatorid:elevator_purple",
+    "elevatorid:elevator_blue",
+    "elevatorid:elevator_brown",
+    "elevatorid:elevator_green",
+    "elevatorid:elevator_red",
+    "elevatorid:elevator_black",
+];
+
+/// The options menu's title (upstream's container title, lang
+/// `screen.elevatorid.elevator`).
+pub const GUI_TITLE: &str = "Elevator Options";
+
+/// The menu slots in order: directional, hide-arrow, facing cycle, reset-camo.
+const GUI_SLOTS: [GuiSlot; 4] = [
+    GuiSlot::Directional,
+    GuiSlot::HideArrow,
+    GuiSlot::FacingCycle,
+    GuiSlot::ResetCamo,
+];
+
+/// One open menu's binding: window id, block position, dimension id.
+type MenuBinding = (i32, [i32; 3], String);
+type MenuMap = BTreeMap<u128, MenuBinding>;
+
+/// Open options menus by player.
+fn menus() -> &'static Mutex<MenuMap> {
+    static MENUS: std::sync::OnceLock<Mutex<MenuMap>> = std::sync::OnceLock::new();
+    MENUS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// The options an elevator at `pos` currently shows, read from its states.
+fn options_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<ElevatorOptions> {
+    Some(ElevatorOptions {
+        directional: level.block_property(host, pos, "directional").as_deref() == Some("true"),
+        show_arrow: level.block_property(host, pos, "show_arrow").as_deref() != Some("false"),
+        facing: level
+            .block_property(host, pos, "facing")
+            .as_deref()
+            .and_then(Facing::parse)
+            .unwrap_or(Facing::North),
+    })
+}
+
+/// The menu's items for `options`: the four toggle slots over a 1-row chest.
+fn gui_items(host: &dyn ServerHost, options: ElevatorOptions) -> Vec<Option<ItemStack>> {
+    let mut items: Vec<Option<ItemStack>> = vec![None; 9];
+    for (index, slot) in GUI_SLOTS.iter().enumerate() {
+        let id = gui_slot_item(*slot, options);
+        if let Ok(parsed) = Identifier::parse(id)
+            && let Some(key) = host.item_key(&parsed)
+        {
+            items[index] = Some(ItemStack::of(key));
+        }
+    }
+    items
+}
+
+/// A right click on an elevator: open its options menu (upstream's
+/// `useItemOn` else-branch `openMenu`). The click is consumed.
+pub fn open_elevator_menu(
+    host: &mut dyn ServerHost,
+    click: &BlockClick<'_>,
+) -> Option<InteractionResult> {
+    let dimension = click.dimension.key().id();
+    let level = host.level(dimension)?;
+    let options = options_at(host, level, click.pos)?;
+    let window = match host.open_menu(
+        click.player,
+        1,
+        Text::literal(GUI_TITLE),
+        gui_items(host, options),
+        MenuReplace::CloseFirst,
+    ) {
+        Ok(Some(window)) => window,
+        _ => return None,
+    };
+    menus()
+        .lock()
+        .expect("the options menu lock is held for one insert")
+        .insert(click.player, (window, click.pos, dimension.to_owned()));
+    Some(InteractionResult::SuccessServer)
+}
+
+/// A menu click: a Native toggle slot flips its option on the bound elevator
+/// (state write per changed property) and the menu redraws; anything else is
+/// ignored, so the player's own inventory in the window is untouched.
+pub fn on_menu_clicked(host: &mut dyn ServerHost, event: &MenuClickedEvent) {
+    let bound = menus()
+        .lock()
+        .expect("the options menu lock is held for one read")
+        .get(&event.uuid)
+        .cloned();
+    let Some((window, pos, dimension)) = bound else {
+        return;
+    };
+    if window != event.window {
+        return;
+    }
+    let Some(menu) = host.menu(event.uuid, window) else {
+        return;
+    };
+    let Ok(slot) = usize::try_from(event.slot) else {
+        return;
+    };
+    let Some(MenuSlotBacking::Native(index)) = menu.slot_backing(host, slot) else {
+        return;
+    };
+    let Some(gui_slot) = GUI_SLOTS.get(index).copied() else {
+        return;
+    };
+    let Some(level) = host.level(&dimension) else {
+        return;
+    };
+    let Some(before) = options_at(host, level, pos) else {
+        return;
+    };
+    let Some(after) = gui_click(gui_slot, before) else {
+        return;
+    };
+    if after.directional != before.directional {
+        host.set_block_property(
+            pos,
+            "directional",
+            if after.directional { "true" } else { "false" },
+        );
+    }
+    if after.show_arrow != before.show_arrow {
+        host.set_block_property(
+            pos,
+            "show_arrow",
+            if after.show_arrow { "true" } else { "false" },
+        );
+    }
+    if after.facing != before.facing {
+        host.set_block_property(pos, "facing", after.facing.name());
+    }
+    let _ = host.menu_set_items(event.uuid, window, gui_items(host, after));
+}
+
+/// A menu close: forget the binding, but only for the window it named — a
+/// superseded window's close (CloseFirst reopening) must not drop the live one.
+pub fn on_menu_closed(event: &mod_api::MenuClosedEvent) {
+    let mut menus = menus()
+        .lock()
+        .expect("the options menu lock is held for one forget");
+    if menus
+        .get(&event.uuid)
+        .is_some_and(|(window, _, _)| *window == event.window)
+    {
+        menus.remove(&event.uuid);
+    }
+}
+
+/// Lets a click on an elevator reach its part while sneaking: the game's
+/// sneak skip would otherwise eat the click before the part is asked
+/// (upstream's GUI opens on a sneaking click too).
+pub fn elevator_use_while_sneaking(
+    host: &mut dyn ServerHost,
+    event: &mut RightClickBlockEvent<'_>,
+) {
+    let click = event.click;
+    let Some(level) = host.level(click.dimension.key().id()) else {
+        return;
+    };
+    let Some(block) = level.block(&*host, click.pos) else {
+        return;
+    };
+    if block.id(&*host).starts_with("elevatorid:") {
+        *event.use_block = TriState::True;
     }
 }
 

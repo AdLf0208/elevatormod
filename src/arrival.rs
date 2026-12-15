@@ -28,6 +28,82 @@ pub fn arrow_shown(directional: bool, show_arrow: bool) -> bool {
 /// The arrow quad's corners in texels (from, to in x/z), rotated to `facing`:
 /// the carried model lays one horizontal quad just above the block in its
 /// south half, and upstream rotates it by the facing yaw around the centre.
+/// One elevator's options, as its GUI shows them: the three block states the
+/// options screen writes (upstream's checkboxes and facing controller).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ElevatorOptions {
+    pub directional: bool,
+    pub show_arrow: bool,
+    pub facing: Facing,
+}
+
+/// One menu slot of the options GUI, in slot order (upstream widget order:
+/// directional toggle, hide-arrow toggle, facing controller, reset camouflage).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuiSlot {
+    Directional,
+    HideArrow,
+    FacingCycle,
+    ResetCamo,
+}
+
+/// What a click on `slot` does to `options`: the new options, or None for a
+/// slot that cannot act (the hide-arrow and facing widgets exist only on a
+/// directional elevator upstream, and reset-camouflage is blocked with camo).
+pub fn gui_click(slot: GuiSlot, options: ElevatorOptions) -> Option<ElevatorOptions> {
+    match slot {
+        GuiSlot::Directional => Some(ElevatorOptions {
+            directional: !options.directional,
+            ..options
+        }),
+        GuiSlot::HideArrow if options.directional => Some(ElevatorOptions {
+            show_arrow: !options.show_arrow,
+            ..options
+        }),
+        GuiSlot::FacingCycle if options.directional => {
+            let order = [Facing::North, Facing::East, Facing::South, Facing::West];
+            let next = order
+                .iter()
+                .position(|facing| *facing == options.facing)
+                .map(|index| order[(index + 1) % order.len()])?;
+            Some(ElevatorOptions {
+                facing: next,
+                ..options
+            })
+        }
+        GuiSlot::HideArrow | GuiSlot::FacingCycle | GuiSlot::ResetCamo => None,
+    }
+}
+
+/// The item id each slot shows for `options` (the chest-menu encoding of the
+/// upstream checkboxes: compass/stick for directional, arrow/barrier for the
+/// arrow's visibility, a dye per facing, barrier for the inert reset slot).
+pub fn gui_slot_item(slot: GuiSlot, options: ElevatorOptions) -> &'static str {
+    match slot {
+        GuiSlot::Directional => {
+            if options.directional {
+                "minecraft:compass"
+            } else {
+                "minecraft:stick"
+            }
+        }
+        GuiSlot::HideArrow => {
+            if options.show_arrow {
+                "minecraft:arrow"
+            } else {
+                "minecraft:barrier"
+            }
+        }
+        GuiSlot::FacingCycle => match options.facing {
+            Facing::North => "minecraft:red_dye",
+            Facing::East => "minecraft:yellow_dye",
+            Facing::South => "minecraft:green_dye",
+            Facing::West => "minecraft:blue_dye",
+        },
+        GuiSlot::ResetCamo => "minecraft:barrier",
+    }
+}
+
 /// The arrow face's texture rotation for `facing`, in degrees: the carried
 /// model's 270 points the glyph south on its rest quad, and each facing turn
 /// rotates the texture with the quad so the glyph points along the facing.
@@ -81,6 +157,16 @@ impl Facing {
             "west" => Some(Self::West),
             "east" => Some(Self::East),
             _ => None,
+        }
+    }
+
+    /// The state value that spells this facing (the inverse of `parse`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::North => "north",
+            Self::South => "south",
+            Self::West => "west",
+            Self::East => "east",
         }
     }
 
@@ -239,6 +325,108 @@ mod tests {
         assert_eq!(arrow_quad(Facing::West), ([10.0, 5.0], [16.0, 11.0]));
         assert_eq!(arrow_quad(Facing::North), ([5.0, 0.0], [11.0, 6.0]));
         assert_eq!(arrow_quad(Facing::East), ([0.0, 5.0], [6.0, 11.0]));
+    }
+
+    const PLAIN: ElevatorOptions = ElevatorOptions {
+        directional: false,
+        show_arrow: true,
+        facing: Facing::North,
+    };
+    const DIRECTIONAL_EAST: ElevatorOptions = ElevatorOptions {
+        directional: true,
+        show_arrow: true,
+        facing: Facing::East,
+    };
+
+    #[test]
+    fn the_directional_toggle_flips_only_the_directional_state() {
+        let on = gui_click(GuiSlot::Directional, PLAIN).expect("the toggle acts");
+        assert!(on.directional);
+        assert!(on.show_arrow, "the arrow state is untouched");
+        assert_eq!(on.facing, Facing::North);
+        let off = gui_click(GuiSlot::Directional, DIRECTIONAL_EAST).expect("the toggle acts");
+        assert!(!off.directional);
+        assert_eq!(off.facing, Facing::East);
+    }
+
+    #[test]
+    fn the_hide_arrow_toggle_only_acts_on_a_directional_elevator() {
+        let hidden = gui_click(GuiSlot::HideArrow, DIRECTIONAL_EAST).expect("the toggle acts");
+        assert!(!hidden.show_arrow, "hide-arrow selects the arrow off");
+        assert!(hidden.directional, "the directional state is untouched");
+        assert_eq!(
+            gui_click(GuiSlot::HideArrow, PLAIN),
+            None,
+            "upstream hides the widget on a plain elevator"
+        );
+    }
+
+    #[test]
+    fn the_facing_slot_cycles_by_yaw_on_a_directional_elevator() {
+        let east = gui_click(GuiSlot::FacingCycle, DIRECTIONAL_EAST).expect("the cycle acts");
+        assert_eq!(east.facing, Facing::South, "east cycles to south");
+        let north = ElevatorOptions {
+            facing: Facing::North,
+            ..DIRECTIONAL_EAST
+        };
+        assert_eq!(
+            gui_click(GuiSlot::FacingCycle, north)
+                .expect("the cycle acts")
+                .facing,
+            Facing::East,
+            "north cycles to east"
+        );
+        assert_eq!(
+            gui_click(GuiSlot::FacingCycle, PLAIN),
+            None,
+            "the facing controller is hidden on a plain elevator"
+        );
+    }
+
+    #[test]
+    fn the_reset_camo_slot_never_acts_while_camo_is_blocked() {
+        assert_eq!(gui_click(GuiSlot::ResetCamo, DIRECTIONAL_EAST), None);
+        assert_eq!(gui_click(GuiSlot::ResetCamo, PLAIN), None);
+    }
+
+    #[test]
+    fn each_slot_shows_its_current_state_as_an_item() {
+        assert_eq!(
+            gui_slot_item(GuiSlot::Directional, PLAIN),
+            "minecraft:stick"
+        );
+        assert_eq!(
+            gui_slot_item(GuiSlot::Directional, DIRECTIONAL_EAST),
+            "minecraft:compass"
+        );
+        assert_eq!(
+            gui_slot_item(GuiSlot::HideArrow, DIRECTIONAL_EAST),
+            "minecraft:arrow"
+        );
+        assert_eq!(
+            gui_slot_item(
+                GuiSlot::HideArrow,
+                ElevatorOptions {
+                    show_arrow: false,
+                    ..DIRECTIONAL_EAST
+                }
+            ),
+            "minecraft:barrier"
+        );
+        assert_eq!(
+            gui_slot_item(
+                GuiSlot::FacingCycle,
+                ElevatorOptions {
+                    facing: Facing::North,
+                    ..DIRECTIONAL_EAST
+                }
+            ),
+            "minecraft:red_dye"
+        );
+        assert_eq!(
+            gui_slot_item(GuiSlot::ResetCamo, DIRECTIONAL_EAST),
+            "minecraft:barrier"
+        );
     }
 
     #[test]
