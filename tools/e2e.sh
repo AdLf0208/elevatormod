@@ -796,7 +796,7 @@ state=$(ctl block 10 66 -6 | jq -r '.state')
 echo "  after the directional-off click: $state"
 if [ "$SELFTEST" = gui ]; then
     vis_item=$(slot_item 1)
-    case "$state" in *directional=true*) ;; *) fail "SELFTEST=gui: expected directional=true with the hide-arrow widget shown after the toggle click, observed $state slot1=$vis_item" ;; esac
+    case "$state" in *directional=true*) ;; *) fail "SELFTEST=gui: expected directional=true with the hide-arrow widget shown after the toggle click, observed $state slot1=$vis_item (selftest: must fail)" ;; esac
 fi
 case "$state" in *directional=false*) ;; *) fail "the directional toggle did not clear directional: $state" ;; esac
 [ "$(slot_item 0)" = "minecraft:stick" ] || fail "slot0 is $(slot_item 0), expected minecraft:stick on a plain elevator"
@@ -849,7 +849,7 @@ click_facing() { # dye-item facing-name
     st=$(ctl block 10 66 -6 | jq -r '.state')
     echo "  after $want slot click: $st"
     if [ "$SELFTEST" = gui ] && [ "$want" = north ]; then
-        case "$st" in *"facing=east"*) ;; *) fail "SELFTEST: expected facing=east after the north slot click, observed $st" ;; esac
+        case "$st" in *"facing=east"*) ;; *) fail "SELFTEST: expected facing=east after the north slot click, observed $st (selftest: must fail)" ;; esac
     fi
     case "$st" in *"facing=$want"*) ;; *) fail "the $want slot did not set facing=$want: $st" ;; esac
 }
