@@ -14,34 +14,157 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use mod_api::{
-    BlockClick, BlockShapeKind, GameMode, Host, Identifier, InteractionResult, ItemStack, LevelRef,
-    MenuClickedEvent, MenuReplace, MenuSlotBacking, RightClickBlockEvent, ServerHost,
-    ServerTickEvent, ServerTickPhase, SoundSource, Text, TriState,
+    BlockClick, BlockShapeKind, ConfigPath, GameMode, Host, Identifier, InteractionResult,
+    ItemStack, LevelRef, MenuClickedEvent, MenuReplace, MenuSlotBacking, RightClickBlockEvent,
+    ServerHost, ServerTickEvent, ServerTickPhase, SoundSource, Text, TriState,
 };
 
 use crate::arrival::{
-    ElevatorOptions, Facing, GuiSlot, Look, arrival, arrival_velocity, gui_click, gui_slot_item,
+    CONFIG_FILE, ElevatorOptions, Facing, GuiSlot, Look, Switches, XP_COST, activation_allows,
+    activation_item, arrival_velocity, arrival_with, config_text, gui_click, gui_slot_item,
+    gui_slot_visible, next_activation, next_range, next_xp_amount, precision_item, range_item,
+    reset_pitch_item, same_color_item, suffocates, use_xp_item, within_range, xp_amount_item,
+    xp_drain,
 };
-use crate::runtime::{Target, World, plan, travel_position};
+use crate::runtime::{Target, World, is_elevator, plan, travel_position};
 /// One tick of cooldown between a player's travels. Upstream has none, but a held jump would
 /// otherwise climb again on landing at the target (the retired 0.1.0 bundle's constant).
 pub const COOLDOWN_TICKS: u64 = 10;
 
-/// Whether the live ride only lands on an elevator of the origin's own colour.
-///
-/// The registry entry and this port's README promise same-colour travel, so the live path
-/// enforces it even though `runtime::SAME_COLOR_DEFAULT` keeps upstream's configurable off
-/// default for the planner's own tests. Public and private landings (a shop floor and a private
-/// room's floor) can share a column, and a colour-blind ride would let a player into the wrong
-/// one.
-pub const SAME_COLOR: bool = true;
+/// The global switches' locks (upstream's server config, GUI-encoded): one
+/// lock per persisted value, snapshot-read per tick/menu draw.
+#[derive(Clone)]
+pub struct SwitchLocks {
+    pub use_xp: std::sync::Arc<Mutex<bool>>,
+    pub xp_amount: std::sync::Arc<Mutex<i32>>,
+    pub same_color: std::sync::Arc<Mutex<bool>>,
+    pub range: std::sync::Arc<Mutex<i32>>,
+    pub precision: std::sync::Arc<Mutex<bool>>,
+    pub activation: std::sync::Arc<Mutex<i32>>,
+    pub reset_pitch_normal: std::sync::Arc<Mutex<bool>>,
+    pub reset_pitch_directional: std::sync::Arc<Mutex<bool>>,
+}
+
+impl SwitchLocks {
+    pub fn new() -> Self {
+        let defaults = Switches::default();
+        Self {
+            use_xp: std::sync::Arc::new(Mutex::new(defaults.use_xp)),
+            xp_amount: std::sync::Arc::new(Mutex::new(defaults.xp_amount)),
+            same_color: std::sync::Arc::new(Mutex::new(defaults.same_color)),
+            range: std::sync::Arc::new(Mutex::new(defaults.range)),
+            precision: std::sync::Arc::new(Mutex::new(defaults.precision)),
+            activation: std::sync::Arc::new(Mutex::new(defaults.activation)),
+            reset_pitch_normal: std::sync::Arc::new(Mutex::new(defaults.reset_pitch_normal)),
+            reset_pitch_directional: std::sync::Arc::new(Mutex::new(
+                defaults.reset_pitch_directional,
+            )),
+        }
+    }
+
+    /// The persisted values as one snapshot.
+    pub fn snapshot(&self) -> Switches {
+        Switches {
+            use_xp: *self
+                .use_xp
+                .lock()
+                .expect("the use-xp lock is held for one read"),
+            xp_amount: *self
+                .xp_amount
+                .lock()
+                .expect("the xp-amount lock is held for one read"),
+            same_color: *self
+                .same_color
+                .lock()
+                .expect("the same-color lock is held for one read"),
+            range: *self
+                .range
+                .lock()
+                .expect("the range lock is held for one read"),
+            precision: *self
+                .precision
+                .lock()
+                .expect("the precision lock is held for one read"),
+            activation: *self
+                .activation
+                .lock()
+                .expect("the activation lock is held for one read"),
+            reset_pitch_normal: *self
+                .reset_pitch_normal
+                .lock()
+                .expect("the reset-pitch-normal lock is held for one read"),
+            reset_pitch_directional: *self
+                .reset_pitch_directional
+                .lock()
+                .expect("the reset-pitch-directional lock is held for one read"),
+        }
+    }
+
+    /// Replaces every value (config load).
+    pub fn restore(&self, switches: Switches) {
+        *self
+            .use_xp
+            .lock()
+            .expect("the use-xp lock is held for one load") = switches.use_xp;
+        *self
+            .xp_amount
+            .lock()
+            .expect("the xp-amount lock is held for one load") = switches.xp_amount;
+        *self
+            .same_color
+            .lock()
+            .expect("the same-color lock is held for one load") = switches.same_color;
+        *self
+            .range
+            .lock()
+            .expect("the range lock is held for one load") = switches.range;
+        *self
+            .precision
+            .lock()
+            .expect("the precision lock is held for one load") = switches.precision;
+        *self
+            .activation
+            .lock()
+            .expect("the activation lock is held for one load") = switches.activation;
+        *self
+            .reset_pitch_normal
+            .lock()
+            .expect("the reset-pitch-normal lock is held for one load") =
+            switches.reset_pitch_normal;
+        *self
+            .reset_pitch_directional
+            .lock()
+            .expect("the reset-pitch-directional lock is held for one load") =
+            switches.reset_pitch_directional;
+    }
+}
+
+impl Default for SwitchLocks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The origin the planner finds: the first elevator at most
+/// `ACTIVATION_RANGE` cells below the feet block (the frozen planner's
+/// scan window), as the activation/range gates measure against.
+fn origin_below(world: &mut impl World, feet: f64) -> Option<i32> {
+    let feet_block = feet.floor() as i32;
+    for offset in 0..crate::runtime::ACTIVATION_RANGE {
+        let y = feet_block - offset;
+        if world.block(y).is_some_and(|name| is_elevator(&name)) {
+            return Some(y);
+        }
+    }
+    None
+}
 
 /// The sound a ride plays at its target block, as upstream's server half does.
 pub const TELEPORT_SOUND: &str = "elevatorid:teleport";
 
-/// Plan the ride the queue will actually take, with this port's own colour rule.
-fn plan_live(world: &mut impl World, feet: f64, up: bool) -> Option<Target> {
-    plan(world, feet, up, SAME_COLOR)
+/// Plan the ride the queue will actually take, with the same-colour switch.
+fn plan_live(world: &mut impl World, feet: f64, up: bool, same_color: bool) -> Option<Target> {
+    plan(world, feet, up, same_color)
 }
 
 /// The travels queued this tick, and when each player last travelled.
@@ -98,9 +221,11 @@ pub fn on_sneak(travel: &Mutex<Travel>, host: &dyn Host, player: u128, sneaking:
 /// At the end of a running server tick, ride every queued travel.
 pub fn on_server_tick(
     travel: &Mutex<Travel>,
+    switches: &SwitchLocks,
     host: &mut dyn ServerHost,
     event: &ServerTickEvent<'_>,
 ) {
+    let switches = switches.snapshot();
     let ServerTickPhase::ServerTickEnd { world_running } = event.phase else {
         return;
     };
@@ -129,7 +254,7 @@ pub fn on_server_tick(
         let rotation = entity.rotation(host);
         let block_x = x.floor() as i32;
         let block_z = z.floor() as i32;
-        let target = {
+        let (target, origin_y) = {
             // The column is the player's own level, which the server is ticking: its block reads
             // and collision boxes are live here (a parked level answers neither reliably).
             let mut column = Column {
@@ -138,16 +263,69 @@ pub fn on_server_tick(
                 x: block_x,
                 z: block_z,
             };
-            plan_live(&mut column, feet, up)
+            let origin_y = origin_below(&mut column, feet);
+            let target = plan_live(&mut column, feet, up, switches.same_color);
+            (target, origin_y)
         };
         let Some(target) = target else {
             continue;
         };
+        // Activation/range gates (upstream ElevatorHandler.java:56,79): the
+        // origin must sit within the activation window below the feet and
+        // the ride within the configured range.
+        let Some(origin_y) = origin_y else {
+            continue;
+        };
+        let feet_block = feet.floor() as i32;
+        if !activation_allows(feet_block - origin_y, switches.activation)
+            || !within_range(origin_y, target.elevator_y, switches.range)
+        {
+            continue;
+        }
+        // XP gate (upstream TeleportPacket.java:52-63): when useXP is on and the
+        // rider is not creative, charge XP_POINTS_AMOUNT points before the move;
+        // a rider who cannot pay does not ride. Creative rides are free.
+        if switches.use_xp && player.game_mode(host) != Some(GameMode::Creative) {
+            let Some(exp) = player.experience(host) else {
+                continue;
+            };
+            let needed = player.xp_needed_for_next_level(host).unwrap_or(0);
+            let progress_points = (exp.progress * needed as f32).round() as i32;
+            let amount = switches.xp_amount.max(XP_COST);
+            match xp_drain(exp.level, progress_points, amount) {
+                Some((new_level, new_progress)) => {
+                    // The pin's writes are level-wise and progress-wise (the
+                    // absolute-total setter keeps both), so charge by draining:
+                    // set the level if it fell, then the in-level points.
+                    if new_level != exp.level {
+                        player.set_experience_levels(host, new_level);
+                    }
+                    player.set_experience_points(host, new_progress);
+                }
+                None => {
+                    let _ = host
+                        .commands()
+                        .feedback(Text::literal("You do not have enough XP to use elevators"));
+                    continue;
+                }
+            }
+        }
         // The SDK's teleport `/tp`s as a command does and turns when given an angle: a plain
         // landing keeps the view (pass the player's own angles through), a directional one turns
         // to the target's facing and levels the pitch, as upstream's server half does.
-        let pos = travel_position(block_x, block_z, target.feet_y);
-        let landing = landing_look(level, host, [block_x, target.elevator_y, block_z], rotation);
+        let pos = if switches.precision {
+            travel_position(block_x, block_z, target.feet_y)
+        } else {
+            [x, target.feet_y, z]
+        };
+        let landing = landing_look(
+            level,
+            host,
+            [block_x, target.elevator_y, block_z],
+            rotation,
+            switches.reset_pitch_normal,
+            switches.reset_pitch_directional,
+        );
         // Upstream then keeps the horizontal motion and stops the vertical
         // (`TeleportPacket.java:88`); `/tp` drops the motion, so capture it before
         // the move and put the arrival motion back on the player after it.
@@ -156,6 +334,13 @@ pub fn on_server_tick(
             if let Some(before) = motion {
                 player.set_velocity(host, arrival_velocity(before));
             }
+            // The ride interrupts any fall the player was in: upstream zeroes
+            // the vertical motion (`TeleportPacket.java:91`) and places the
+            // player exactly on the target's top, but no teleport path resets
+            // the fall distance, so a mid-fall sneak ride would land still
+            // carrying that fall's damage. Forget it on arrival (gate:
+            // evidence/elevatorid-falldist/falldist-gate.log).
+            entity.reset_fall_distance(host);
             // Upstream plays its teleport sound at the target block
             // (`TeleportPacket.java:93`, BLOCKS source); the carried
             // `elevatorid:teleport` event is the package's own sound.
@@ -186,6 +371,8 @@ fn landing_look(
     host: &dyn Host,
     at: [i32; 3],
     rotation: Option<[f32; 2]>,
+    reset_pitch_normal: bool,
+    reset_pitch_directional: bool,
 ) -> Option<[f32; 2]> {
     let [yaw, pitch] = rotation?;
     let directional = level.block_property(host, at, "directional").as_deref() == Some("true");
@@ -197,7 +384,12 @@ fn landing_look(
     } else {
         None
     };
-    let look = arrival(facing, Look { yaw, pitch });
+    let look = arrival_with(
+        facing,
+        Look { yaw, pitch },
+        reset_pitch_normal,
+        reset_pitch_directional,
+    );
     Some([look.yaw, look.pitch])
 }
 
@@ -229,26 +421,29 @@ impl World for Column<'_> {
     }
 
     fn suffocating(&mut self, y: i32) -> bool {
-        // `isSuffocating` here is "a collision box covers the whole cell", as the retired bundle
-        // asked the content facts. The state's own collision shape is block-local and needs no
-        // resident level (`level.collision_boxes` refuses a parked level, and this runs at
-        // ServerTickEnd where a level can be parked, which made every cell read clear).
+        // `BlockBehaviour.Properties.isSuffocating` as the pin registers it
+        // (`horizon-client/src/mobs/suffocation.rs::bind`): the block's own rule
+        // (glass and leaves never, farmland always, a piston only retracted, a
+        // shulker as closed), else `#minecraft:causes_suffocation` and the union
+        // of the collision boxes covering the cell
+        // (`horizon-world/src/suffocation.rs`).
         let at = [self.x, y, self.z];
+        let Some(key) = self.level.block(self.host, at) else {
+            return false;
+        };
+        let name = key.id(self.host);
         let Some(state) = self.level.block_state(self.host, at) else {
             return false;
         };
-        self.level
-            .block_shape(self.host, state, at, BlockShapeKind::Collision)
-            .is_some_and(|boxes| {
-                boxes.iter().any(|b| {
-                    b[0] <= 0.001
-                        && b[1] <= 0.001
-                        && b[2] <= 0.001
-                        && b[3] >= 0.999
-                        && b[4] >= 0.999
-                        && b[5] >= 0.999
-                })
-            })
+        let tag = "minecraft:causes_suffocation";
+        let in_causes_suffocation = self.host.block_in_tag(key, tag).unwrap_or(false);
+        let extended = self.level.block_property(self.host, at, "extended");
+        let extended = extended.as_deref() == Some("true");
+        let shape = self
+            .level
+            .block_shape(self.host, state, at, BlockShapeKind::Collision);
+        let boxes = shape.unwrap_or_default();
+        suffocates(&name, in_causes_suffocation, extended, &boxes)
     }
 }
 
@@ -278,10 +473,13 @@ pub const ELEVATOR_BLOCKS: [&str; 16] = [
 pub const GUI_TITLE: &str = "Elevator Options";
 
 /// The menu slots in order: directional, hide-arrow, facing cycle, reset-camo.
-const GUI_SLOTS: [GuiSlot; 4] = [
+const GUI_SLOTS: [GuiSlot; 7] = [
     GuiSlot::Directional,
     GuiSlot::HideArrow,
-    GuiSlot::FacingCycle,
+    GuiSlot::FacingNorth,
+    GuiSlot::FacingEast,
+    GuiSlot::FacingSouth,
+    GuiSlot::FacingWest,
     GuiSlot::ResetCamo,
 ];
 
@@ -308,17 +506,42 @@ fn options_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Elevato
     })
 }
 
-/// The menu's items for `options`: the four toggle slots over a 1-row chest.
-fn gui_items(host: &dyn ServerHost, options: ElevatorOptions) -> Vec<Option<ItemStack>> {
-    let mut items: Vec<Option<ItemStack>> = vec![None; 9];
-    for (index, slot) in GUI_SLOTS.iter().enumerate() {
-        let id = gui_slot_item(*slot, options);
+/// The menu's items for `options`: the four block-state toggle slots plus
+/// the global use-XP toggle (slot 4) over a 1-row chest.
+fn gui_items(
+    host: &dyn ServerHost,
+    options: ElevatorOptions,
+    switches: &Switches,
+) -> Vec<Option<ItemStack>> {
+    let mut items: Vec<Option<ItemStack>> = vec![None; 18];
+    let put = |index: usize, id: &str, items: &mut Vec<Option<ItemStack>>| {
         if let Ok(parsed) = Identifier::parse(id)
             && let Some(key) = host.item_key(&parsed)
         {
             items[index] = Some(ItemStack::of(key));
         }
+    };
+    for (index, slot) in GUI_SLOTS.iter().enumerate() {
+        if gui_slot_visible(*slot, options) {
+            put(index, gui_slot_item(*slot, options), &mut items);
+        }
     }
+    put(7, use_xp_item(switches.use_xp), &mut items);
+    put(8, xp_amount_item(switches.xp_amount), &mut items);
+    put(9, same_color_item(switches.same_color), &mut items);
+    put(10, range_item(switches.range), &mut items);
+    put(11, precision_item(switches.precision), &mut items);
+    put(12, activation_item(switches.activation), &mut items);
+    put(
+        13,
+        reset_pitch_item(switches.reset_pitch_normal),
+        &mut items,
+    );
+    put(
+        14,
+        reset_pitch_item(switches.reset_pitch_directional),
+        &mut items,
+    );
     items
 }
 
@@ -327,15 +550,17 @@ fn gui_items(host: &dyn ServerHost, options: ElevatorOptions) -> Vec<Option<Item
 pub fn open_elevator_menu(
     host: &mut dyn ServerHost,
     click: &BlockClick<'_>,
+    switches: &SwitchLocks,
 ) -> Option<InteractionResult> {
     let dimension = click.dimension.key().id();
     let level = host.level(dimension)?;
     let options = options_at(host, level, click.pos)?;
+    let snapshot = switches.snapshot();
     let window = match host.open_menu(
         click.player,
-        1,
+        2,
         Text::literal(GUI_TITLE),
-        gui_items(host, options),
+        gui_items(host, options, &snapshot),
         MenuReplace::CloseFirst,
     ) {
         Ok(Some(window)) => window,
@@ -351,7 +576,11 @@ pub fn open_elevator_menu(
 /// A menu click: a Native toggle slot flips its option on the bound elevator
 /// (state write per changed property) and the menu redraws; anything else is
 /// ignored, so the player's own inventory in the window is untouched.
-pub fn on_menu_clicked(host: &mut dyn ServerHost, event: &MenuClickedEvent) {
+pub fn on_menu_clicked(
+    host: &mut dyn ServerHost,
+    event: &MenuClickedEvent,
+    switches: &SwitchLocks,
+) {
     let bound = menus()
         .lock()
         .expect("the options menu lock is held for one read")
@@ -372,6 +601,78 @@ pub fn on_menu_clicked(host: &mut dyn ServerHost, event: &MenuClickedEvent) {
     let Some(MenuSlotBacking::Native(index)) = menu.slot_backing(host, slot) else {
         return;
     };
+    if (7..=14).contains(&index) {
+        // Slots 7-14 are the global switches (not block states): flip or
+        // cycle the bound value, redraw, and persist the whole set.
+        let Some(level) = host.level(&dimension) else {
+            return;
+        };
+        let Some(before) = options_at(host, level, pos) else {
+            return;
+        };
+        match index {
+            7 => {
+                let mut guard = switches
+                    .use_xp
+                    .lock()
+                    .expect("the use-xp lock is held for one toggle");
+                *guard = !*guard;
+            }
+            8 => {
+                let mut guard = switches
+                    .xp_amount
+                    .lock()
+                    .expect("the xp-amount lock is held for one cycle");
+                *guard = next_xp_amount(*guard);
+            }
+            9 => {
+                let mut guard = switches
+                    .same_color
+                    .lock()
+                    .expect("the same-color lock is held for one toggle");
+                *guard = !*guard;
+            }
+            10 => {
+                let mut guard = switches
+                    .range
+                    .lock()
+                    .expect("the range lock is held for one cycle");
+                *guard = next_range(*guard);
+            }
+            11 => {
+                let mut guard = switches
+                    .precision
+                    .lock()
+                    .expect("the precision lock is held for one toggle");
+                *guard = !*guard;
+            }
+            12 => {
+                let mut guard = switches
+                    .activation
+                    .lock()
+                    .expect("the activation lock is held for one cycle");
+                *guard = next_activation(*guard);
+            }
+            13 => {
+                let mut guard = switches
+                    .reset_pitch_normal
+                    .lock()
+                    .expect("the reset-pitch-normal lock is held for one toggle");
+                *guard = !*guard;
+            }
+            _ => {
+                let mut guard = switches
+                    .reset_pitch_directional
+                    .lock()
+                    .expect("the reset-pitch-directional lock is held for one toggle");
+                *guard = !*guard;
+            }
+        }
+        let snapshot = switches.snapshot();
+        let _ = host.menu_set_items(event.uuid, window, gui_items(host, before, &snapshot));
+        persist_switches(host, &snapshot);
+        return;
+    }
     let Some(gui_slot) = GUI_SLOTS.get(index).copied() else {
         return;
     };
@@ -401,7 +702,40 @@ pub fn on_menu_clicked(host: &mut dyn ServerHost, event: &MenuClickedEvent) {
     if after.facing != before.facing {
         host.set_block_property(pos, "facing", after.facing.name());
     }
-    let _ = host.menu_set_items(event.uuid, window, gui_items(host, after));
+    let snapshot = switches.snapshot();
+    let _ = host.menu_set_items(event.uuid, window, gui_items(host, after, &snapshot));
+}
+
+/// The literal path of `/elevatorid xp`, without arguments.
+pub fn is_xp_command(literals: &[String]) -> bool {
+    literals == ["elevatorid", "xp"]
+}
+
+/// Writes the global switches to the mod's server config file, so they
+/// survive a restart (the game writes the default when missing and hands
+/// the text back through `config_loading`/`config_reloading`).
+pub fn persist_switches(host: &dyn ServerHost, switches: &Switches) {
+    if let Ok(path) = ConfigPath::new(CONFIG_FILE) {
+        let _ = host
+            .config_files()
+            .write(&path, config_text(switches).as_bytes());
+    }
+}
+
+/// What `/elevatorid xp` answers for `player`: the parsed balance the harness
+/// asserts charges against (ctl state carries no XP fields).
+pub fn describe_xp(host: &dyn Host, player: mod_api::PlayerRef, amount: i32) -> String {
+    match player.experience(host) {
+        Some(exp) => {
+            let needed = player.xp_needed_for_next_level(host).unwrap_or(0);
+            let progress_points = (exp.progress * needed as f32).round() as i32;
+            format!(
+                "elevatorid xp = {} (level {}, progress {}, amount {})",
+                exp.total, exp.level, progress_points, amount
+            )
+        }
+        None => "elevatorid xp = unreadable".to_owned(),
+    }
 }
 
 /// A menu close: forget the binding, but only for the window it named — a
@@ -517,12 +851,12 @@ mod tests {
             (69, "elevatorid:elevator_white"),
         ]);
         assert_eq!(
-            plan_live(&mut column, 64.0, true).map(|target| target.elevator_y),
+            plan_live(&mut column, 64.0, true, true).map(|target| target.elevator_y),
             Some(69),
             "the red elevator at 66 must be skipped"
         );
         assert_eq!(
-            plan_live(&mut column, 64.0, false).map(|target| target.elevator_y),
+            plan_live(&mut column, 64.0, false, true).map(|target| target.elevator_y),
             None,
             "nothing of the same colour is below"
         );

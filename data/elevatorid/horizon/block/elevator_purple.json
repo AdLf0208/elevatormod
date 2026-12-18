@@ -26,6 +26,7 @@
     "hardness": 0.8,
     "explosion_resistance": 0.8,
     "requires_tool": false,
+    "occludes": false,
     "sounds": "minecraft:white_wool",
     "map_color": 24
   }

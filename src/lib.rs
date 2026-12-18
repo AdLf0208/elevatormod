@@ -29,17 +29,30 @@ pub mod support;
 use std::sync::Mutex;
 
 use mod_api::{
-    self, BlockPart, Flow, Hooks, HostSide, InteractionResult, MenuClickedEvent, MenuClosedEvent,
-    PlayerJumpEvent, PlayerToggleSneakEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    ServerHost, ServerTickEvent, UseItemOnEvent, UseWithoutItemEvent,
+    self, BlockPart, Command, CommandSource, Config, ConfigKind, ConfigLoadingEvent,
+    ConfigReloadingEvent, Flow, Hooks, HostSide, InteractionResult, MenuClickedEvent,
+    MenuClosedEvent, PlayerJumpEvent, PlayerToggleSneakEvent, RegisterCommandsEvent,
+    RegisterConfigsEvent, Registrar, RegistrationContext, RightClickBlockEvent, RunModCommandEvent,
+    ServerHost, ServerTickEvent, Text, UseItemOnEvent, UseWithoutItemEvent,
 };
 
 use crate::support::Travel;
 
-/// The session's state: one travel queue for every player, alive as long as the mod is loaded.
+/// The session's state: one travel queue for every player, alive as long as the mod is loaded,
+/// plus the global use-XP gate (upstream's server config, toggled from the options GUI here).
 #[derive(Default)]
 struct Mod {
     travel: Mutex<Travel>,
+    switches: support::SwitchLocks,
+}
+
+impl Mod {
+    fn apply_config(&self, mod_id: &str, text: &str) {
+        if mod_id != "elevatorid" {
+            return;
+        }
+        self.switches.restore(arrival::parse_config(text));
+    }
 }
 
 #[mod_api::horizon_mod]
@@ -49,8 +62,64 @@ impl Hooks for Mod {
     fn register(&self, registrar: &mut dyn Registrar, _context: &RegistrationContext) {
         for dye in support::ELEVATOR_BLOCKS {
             let block = registrar.block_key(dye);
-            registrar.block_part(block, ElevatorClick);
+            registrar.block_part(
+                block,
+                ElevatorClick {
+                    switches: self.switches.clone(),
+                },
+            );
         }
+    }
+
+    /// The mod's one server config (upstream's persisted `useXP` /
+    /// `XPPointsAmount`): the game writes the default text when the file is
+    /// missing and hands the text back on every world open.
+    fn register_configs(&self, _host: HostSide<'_>, event: &mut RegisterConfigsEvent<'_>) {
+        event.configs.push(Config::new(
+            "elevatorid",
+            ConfigKind::Server,
+            &arrival::config_text(&arrival::Switches::default()),
+        ));
+    }
+
+    /// A registered config was read: restore the global switches from its
+    /// text (ours only).
+    fn config_loading(&self, _host: HostSide<'_>, event: &mut ConfigLoadingEvent<'_>) {
+        self.apply_config(event.config.mod_id.as_str(), &event.config.text);
+    }
+
+    /// The config file changed on disk: re-apply its new text (ours only).
+    fn config_reloading(&self, _host: HostSide<'_>, event: &mut ConfigReloadingEvent<'_>) {
+        self.apply_config(event.config.mod_id.as_str(), &event.config.text);
+    }
+
+    /// `/elevatorid xp`: the caller's parsed XP balance (ctl state carries none).
+    fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event.commands.push(Command::new("elevatorid xp"));
+    }
+
+    /// Answers `/elevatorid xp` for a player caller.
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        if event.cancelled || !support::is_xp_command(&event.command.literals) {
+            return Flow::Continue;
+        }
+        let line = match event.source {
+            CommandSource::Player { player, .. } => {
+                let amount = *self
+                    .switches
+                    .xp_amount
+                    .lock()
+                    .expect("the xp-amount lock is held for one read");
+                support::describe_xp(&*host, *player, amount)
+            }
+            _ => "elevatorid xp = player only".to_owned(),
+        };
+        let _ = host.commands().feedback(Text::literal(line));
+        Flow::Cancel
     }
 
     /// A sneaking click must still reach an elevator's part, or the game's
@@ -64,7 +133,7 @@ impl Hooks for Mod {
 
     /// An options-menu click: flip the bound elevator's toggle.
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
-        support::on_menu_clicked(host, event);
+        support::on_menu_clicked(host, event, &self.switches);
     }
 
     /// An options-menu close: forget its binding.
@@ -88,13 +157,15 @@ impl Hooks for Mod {
 
     /// The end of a running server tick: read each queued player's column and ride it.
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
-        support::on_server_tick(&self.travel, host, event);
+        support::on_server_tick(&self.travel, &self.switches, host, event);
     }
 }
 
 /// The elevators' click part: a right click (item in hand or empty) opens the
 /// elevator's options menu.
-struct ElevatorClick;
+struct ElevatorClick {
+    switches: support::SwitchLocks,
+}
 
 #[mod_api::horizon_part]
 impl BlockPart for ElevatorClick {
@@ -103,7 +174,7 @@ impl BlockPart for ElevatorClick {
         host: &mut dyn ServerHost,
         event: &mut UseItemOnEvent<'_>,
     ) -> Option<InteractionResult> {
-        support::open_elevator_menu(host, event.click)
+        support::open_elevator_menu(host, event.click, &self.switches)
     }
 
     fn use_without_item(
@@ -111,6 +182,6 @@ impl BlockPart for ElevatorClick {
         host: &mut dyn ServerHost,
         event: &mut UseWithoutItemEvent<'_>,
     ) -> Option<InteractionResult> {
-        support::open_elevator_menu(host, event.click)
+        support::open_elevator_menu(host, event.click, &self.switches)
     }
 }
