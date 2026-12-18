@@ -15,7 +15,9 @@ loot, tags, models, textures and translations are carried from the jar unchanged
 - The destination is the top of the target block, x/z centred on it, and your view is kept.
 - A target whose cell above suffocates is skipped and the scan continues past it, up to the
   upstream default range of 384 blocks; the origin is the first elevator at most 6 blocks below
-  your feet.
+  your feet. Suffocation is each block's own registered rule (glass and leaves never, farmland
+  always, a piston only retracted, a shulker box taken as closed) and, for an ordinary block,
+  `#minecraft:causes_suffocation` with its collision shape covering the cell.
 - Both edges come from the server's own reports (`player_jump`, `player_toggle_sneak`), so a jump
   clipped by a low ceiling still rides, and holding jump does not climb repeatedly (a 10-tick
   cooldown).
@@ -23,10 +25,13 @@ loot, tags, models, textures and translations are carried from the jar unchanged
 
 ## What it does not do yet
 
-Camouflage (a block applied to an elevator), the per-block options screen and its
-directional/arrow state, the XP cost, mob spawning, the teleport sound and particles, and the
-`serverconfig` file (the defaults above are constants). The block template is opaque, so an
-elevator looks right but is not `noOcclusion`. See `notes.md` for the full gap list and the
+Camouflage (a block applied to an elevator), mob spawning, and the arrow's
+particles. The options screen (right-click an elevator: directional/hide-arrow
+toggles, four absolute facing slots, the use-XP toggle and amount, and the
+remaining config values) is ported, the teleport sound plays on arrival, and the
+switches persist in the `serverconfig` file. As upstream does, the hide-arrow and
+facing widgets appear only while the elevator is directional, and the reset-camo
+widget is inert while camouflage is unported. The block template is the vanilla stone cube for collision, but the elevators declare `occludes: false` (upstream's `noOcclusion`), so light passes them and a neighbour's face is drawn against them. See `notes.md` for the full gap list and the
 upstream-defect rulings.
 
 ## Build and verify
@@ -35,7 +40,7 @@ The pinned SDK is fetched into `.horizon/sdk/` by any `cargo horizon-mod` comman
 and the manifest pins the game build, Horizon and mixins commits.
 
 ```sh
-cargo test                                          # 15 tests: the planner and the travel queue
+cargo test                                          # 52 tests: the planner, travel queue, arrival, GUI, XP, config and suffocation rules
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check                                   # not --all: that formats the fetched SDK
 rm -f Cargo.lock                                    # a packed lock changes the artifact
