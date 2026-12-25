@@ -2011,3 +2011,1874 @@ gate the pin surface first (XP award / spawn hooks), TDD the pure rule, prove in
 game with a parsed balance/spawn assertion and a counterfactual.
 
 Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 11 — XP gate (useXP), mobSpawn blocked-on-proof; camo stands blocked (0.2.7, 2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 10's
+gaps 1–3 in brief order: camo re-gate row first, then XP/mobSpawn gate per part.
+**Pin:** `7ec3f5b…` (launcher 0.2.110 primary in campaign text; proof legs below).
+
+### Camo re-gate (first row, measured)
+
+Log: `../_shared/evidence/elevatorid-xpmobspawn/xpmob-gate.log` §1. Surface hash
+unchanged (`04ed08b9…`); `trait:BlockPart` re-derived (85 methods, shape-named only
+`update_shape` state-choice + rail/collision-event helpers) — **no shape override
+landed; `blocked(trait:BlockPart no shape override at 7ec3f5b)` stands.** No camo code.
+
+### XP/mobSpawn gate (upstream cited, pin per part)
+
+- **XP upstream:** `useXP` default false, `XPPointsAmount` default 1 **points**
+  (`Config.java:54-60`); gate at `TeleportPacket.java:52-63` — afford iff progress
+  points cover cost or any level held (`:129-131`), charge, else red missing-XP
+  message and no ride. Creative exempt.
+- **XP pin:** read `PlayerRef::experience` (level/progress/total), needed
+  `xp_needed_for_next_level`; write is level-wise + progress-wise
+  (`set_experience_levels`/`set_experience_points` keep total/level resp. — measured
+  in pin source `native_player_food.rs`), so the charge drains levels then points
+  (`xp_drain`, vanilla needed curve). Toggle: upstream server config has no pin
+  counterpart used here → GUI global toggle (slot 4, deviation recorded), default off.
+- **mobSpawn upstream:** permit-only spawn validity (`ElevatorBlockBase.java:49,102-108`).
+  Pin: `mob_spawn_placement_check` can force Succeed/Fail — but no deterministic
+  census route exists (natural rolls stochastic, End scene has no reliable attempts,
+  summon bypasses). **mobSpawn: `blocked(proof route: no deterministic spawn census
+  at this pin)`** — hook not shipped without proof. stands.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `USE_XP_DEFAULT=false`, `XP_COST=1`, `xp_drain` (afford + borrow), `xp_needed` (vanilla curve), `use_xp_item` + 4 tests. `runtime.rs` untouched |
+| `src/support.rs` | charge in the tick drain before teleport (creative exempt, refusal = no ride + feedback attempt), GUI slot 4 global toggle, `/elevatorid xp` readout (`describe_xp`) |
+| `src/lib.rs` | `Mod.use_xp: Arc<Mutex<bool>>` shared with the click part; `register_commands` + `run_mod_command` readout |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.7 (verified unused) |
+
+Charge semantics note: with seed-by-level (`ctl xp 1` sets level, total 0), the
+one-point charge is parsed exactly as level 1→0 (`xp_drain(1,0,1)=(0,6)` borrow);
+the progress/points branch is unit-proven. Refusal feedback in tick context did
+not surface in chat (`(none captured)` in log) — refusal proof is parsed
+y-balance-sound, stated honestly.
+
+### In game (the leg, 0.2.7 bytes)
+
+Local PASS (`../_shared/evidence/elevatorid-xpmobspawn/e2e-pass.log`, `PASS` +
+`EXIT:0`): GUI slot4 stick→experience_bottle; seeded level 1 (`elevatorid xp = 0
+(level 1)`); survival ride travels (y 64→67, teleport sound +1) and balance reads
+**level 0** after (one point charged); emptied balance refuses (y stays 64, sound
++0, level 0). Full line green same run (velocity capture `0.1532167942105397`,
+arrival `0.08365135562366775`, rest `0.8963939881791302`; 16/16 recipes; 16/16 loot).
+Hosted run 49531943918 (author repo `test/github-actions-elevatorid`, template
+adapted + inverted gui/xp/loot/sound/arrow steps): ladder + e2e jobs green;
+default leg PASS full line (arrow 414 vs 108, gui gone 0/back 273, xp level reads),
+`SELFTEST=1` FAIL `EXIT:1` at blocked-target — logs mirrored under
+`../_shared/evidence/elevatorid-xpmobspawn/hosted-49531943918/` (mode-leg logs were
+not in the template upload list; job-green proves each inverted leg exited nonzero).
+Local SELFTEST legs this slice: none survived the build-slot removal (EXIT:77 stubs
+kept in slice evidence, excluded from gate tree); hosted inverted legs carry them.
+Screenshots: none taken for XP (parsed-only, stated); gui/arrow screenshots from
+slice 10's run stand (same harness phases, green again hosted by counts).
+
+### Coverage (delta from slice 10)
+
+| family | status |
+|---|---|
+| XP gate (useXP charge + refusal) | `tested` — parsed level 1→0 charge, refusal at level 0 (no travel/sound), creative exempt by gate condition (unit rule + creative legs unaffected same run) |
+| mobSpawn | `blocked(no deterministic spawn census route at this pin)` — placement-check force exists, proof does not; not shipped |
+| camouflage | `blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-gated, stands |
+| options GUI (all slots) | `tested` — slice 10 legs green again same run (hosted + local) |
+| everything slices 3–10 tested | `tested` — same PASS runs on 0.2.7 bytes |
+
+### Ladder (forwarded first; slots removed mid-slice → hosted carry)
+
+| Step | Route | Result | Evidence |
+|---|---|---|---|
+| tests (red) | forwarded | 4 failed (`todo!()` xp rules) | `sdk-test-red-forwarded.log`, `sdk-test-red2-forwarded.log` |
+| tests/clippy/fmt | forwarded | **36 passed**, clean (after drain-semantics rewrite: levels+points writes) | `sdk-ladder-final2.log` |
+| package build ×2 | forwarded | byte-identical final sha `ca3f6165…` | `sdk-build-final.log`, `sdk-build-second-final.log` |
+| check / fits | local tool on final bytes (slot runner removed mid-slice) | `0.2.7 … 183,279 B`, `7ec3f5b made for`, EXIT:0 | `sdk-check-finalbytes.log` |
+| verify package | local checker | `1/1`, 36 tests, EXIT:0 | slice report |
+| game build | forwarded EXIT:7 logged → pinbuilt override `--pin-isolated` | `native-7ec3f5b-ba08d163abb9` EXIT:0 | `launcher-build*.log` |
+| e2e PASS | forwarded EXIT:1 (GAME absent; llvmpipe velocity variance) → local `--offscreen` | **PASS + EXIT:0** full line | `e2e-pass.log`, `e2e-pass-fwd2.log` |
+| e2e SELFTEST | hosted inverted legs (job green) + hosted `SELFTEST=1` FAIL log | each required-nonzero leg passed as inverted | run 49531943918 artifacts |
+| Hosted full run | `gh` manual template on `test/github-actions-elevatorid` | ladder+e2e jobs green, PASS quoted above | `hosted-49531943918/` |
+| log / slice gates | local | exit 0 both forms | slice report |
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.7**, **183,279 B**, sha256
+`ca3f61650c6b66d15d27066f0a7ec9489d43e8695f72a7ff920c9f144441a679`, 261 entries.
+Changelog 0.2.7: optional XP cost per ride (GUI use-XP toggle, default off as
+upstream; one point per ride, creative exempt, empty balance refuses) with the
+`/elevatorid xp` balance readout — proven in game (level 1→0 charge, refusal at
+level 0, travel legs green). mobSpawn stays blocked on census proof.
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; re-gate at next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; placement-check force exists, proof route does not.
+3. **Options GUI fidelity** — chest-menu encoding; reset-camo inert; XP amount fixed at upstream default 1 (no amount cycle).
+4. **Config file** — switches remain constants/GUI toggles.
+5. **Suffocation** corner cases + opaque `stone` template; fall-distance reset unasserted.
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn census at the next pin; otherwise GUI fidelity
+(absolute facing buttons) or config-file family.** Gap line: above, gaps 1–3.
+Concrete assertion if a shape override lands: slice-8 camo assertion (stand on
+stone-camo'd elevator parsed, ride + sound, screenshot agrees with BE readout,
+`SELFTEST=camo` FAIL). If only a spawn-census route lands: mobSpawn ON → forced
+placement-check passes counted via `mob_spawned` hook census in a dark Overworld
+rig (exact type/count quoted), OFF → none exact. Otherwise: replace facing-cycle
+slot with four absolute facing slots and assert each parsed `facing=` transition.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 12 — GUI fidelity: four absolute facing slots (0.2.8, 2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 11's
+gap 3 (**options GUI fidelity**): the facing cycle slot is replaced by four absolute
+facing slots (upstream form). Camo and mobSpawn stand blocked for the next pin
+(slice 11 verdicts unchanged, not re-gated here beyond the standing rows).
+
+**Pin:** `7ec3f5b…`, launcher 0.2.110 primary hosted (run 49554162297 released-direct;
+pinbuilt fallback not needed hosted).
+
+### Gate (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-guifidelity/guifidelity-gate.log`. Upstream:
+four absolute buttons in a diamond (`FacingControllerWrapper.java` initSlots/initButtons:
+UP/RIGHT/BOTTOM/LEFT rotated by player facing, baked SOUTH/WEST/NORTH/EAST),
+each click `SetFacingPacket(direction)` absolute (`FacingButton.java`), active iff
+facing != button direction (`ElevatorScreen.java:70,98`), visible iff directional.
+**No cycle exists upstream** — slice 10's cycle was our deviation, now removed.
+Pin: absolute slot route = slice-10 proven menu write path (`set_block_property`
+facing write + `ctl block` readback), no new surface needed.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `GuiSlot::FacingCycle` → `FacingNorth/East/South/West`; `gui_click` sets facing absolutely (directional only); `gui_slot_item`: current facing's slot = barrier (upstream inactive), others their dye; `GuiSlot::facing()` helper. Tests rewritten (absolute per facing + items), `runtime.rs` untouched |
+| `src/support.rs` | GUI_SLOTS 4→7 entries (dir, hide, N, E, S, W, reset); use-XP toggle moves slot 4→7 |
+| `tools/e2e.sh` | GUI phase asserts all 8 slots; facing proof clicks north→west→east slots with parsed states; `SELFTEST=gui` inverts the north-slot expectation |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.8 (verified unused) |
+
+### In game (hosted run 49554162297 + local PASS on prior bytes)
+
+Hosted default leg PASS full line (mirrored `hosted-49531943918/` is slice 11's run;
+this slice's run 49554162297 artifacts under `github-actions-probes/elevatorid/run-49554162297/`):
+menu slots `compass arrow red_dye barrier green_dye blue_dye barrier stick`;
+per-slot parsed readbacks quoted in log — `after north slot click:
+…[directional=true,facing=north,show_arrow=true]`, west likewise, east likewise
+(order-independent absolute sets). Hide-arrow flip both ways + XP charge/refusal
+legs green same run (`xp read … (level 0)` ×3, slot4→7 toggle bottle). Inverted
+legs each FAIL as required: `SELFTEST=gui` (`expected facing=east…, observed
+…facing=north…`), `=xp` (level stayed-1 expectation vs observed 0), `=loot`,
+`=sound`, `=arrow` (294px), template `SELFTEST=1` (blocked-target). Local PASS leg
+on the pre-fmt bytes (`e2e-pass.log` EXIT:0, screenshots vision-read: gone plain /
+back east glyph) stands for the vision claims; hosted screenshots are never
+uploaded (logs-only artifacts, per pipeline doc) — pixel counts in hosted logs
+(arrow 414/108, gui gone 153/back 273) corroborate, vision was read locally.
+
+### Coverage (delta from slice 11)
+
+| family | status |
+|---|---|
+| facing slots (absolute ×4) | `tested` — per-slot parsed states quoted (north/west/east clicks from hosted log; south = rest-pose rotation identity + pure test) |
+| cycle behaviour | `removed-with-proof` — no cycle slot remains (unit tests replaced); upstream has none (gate cites) |
+| hide-arrow / directional / use-XP toggles | `tested` — slice 10/11 legs green again same hosted run (slot indices shifted, asserted exact) |
+| reset-camo slot | `blocked(camo collision)` — present, inert (unchanged) |
+| camouflage / mobSpawn | `blocked(...)` stands (slice 11) — next pin |
+| everything slices 3–11 | `tested` — hosted PASS full line |
+
+### Ladder (GH-primary; slots removed mid-campaign)
+
+Hosted red first: run 49548075376 ladder unit **31 passed / 5 failed** (`todo!()`
+absolute-slot rules) — TDD red hosted ✓. Final run 49554162297: ladder green
+(36 tests, fmt/clippy logs in artifacts), e2e green as above. Local package build
+×2 byte-identical on final bytes (slot runner removed; direct tool calls recorded),
+check/fits EXIT:0. Verify 1/1 (see slice report).
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.8**, **183,565 B**, sha256
+`cc794054d39fc89beb399a794bc379bfff8b75d2dfc7e7a96b2f28642bf1c42d`, 261 entries.
+Changelog 0.2.8: the options GUI's facing control is now four absolute slots
+(one per direction, current facing shown inactive) instead of a cycle click —
+each slot sets facing directly (parsed state per slot in game).
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons);
+   reset-camo inert; XP amount fixed at 1.
+4. **Config file** — switches remain constants/GUI toggles.
+5. **Suffocation** corner cases + opaque `stone` template; fall-distance unasserted.
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo/mobSpawn at the next pin; otherwise XP amount cycle.** Gap line:
+above, gaps 1–3. If a shape override lands: slice-8 camo assertion. If a census
+route lands: mobSpawn ON/OFF exact `mob_spawned` counts. Otherwise: GUI slot for
+XP amount (cycle 1→5→10 points, parsed balance deltas exact per amount,
+`SELFTEST=xpamt` FAIL naming observed balance).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 13 — XP amount slot cycle 1->5->10 (0.2.9, 2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 12's
+gap 3 remainder (**XP amount**): a GUI amount slot cycles the per-ride XP charge.
+Camo and mobSpawn stand blocked for the next pin (unchanged here).
+
+**Pin:** `7ec3f5b…`, launcher 0.2.110 primary hosted (released-direct; route decision
+backend=github).
+
+### Gate (measured, logged before any edit) — brief premise corrected
+
+Log: `../_shared/evidence/elevatorid-xpamount/xpamount-gate.log`. The brief claims an
+upstream GUI amount slot; measured upstream has **none**: amount is a server-config
+int (`Config.java:58-60`, default 1, range 1..MAX, "NOT experience levels"), charged
+at `TeleportPacket.java:52-63`; `ElevatorScreen.java` widgets are only
+directional/hide-arrow/facing/reset-camo (zero XP hits in client GUI). What lands is
+the same recorded GUI-encoding deviation class as slice 11's use-XP toggle: config
+values encoded as global GUI slots (slot 7 toggle, slot 8 amount cycle), defaults
+off/1 = upstream defaults, runtime-global persistence (resets on restart).
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `XP_AMOUNTS=[1,5,10]`, `next_xp_amount` (cycle+wrap, unknown->1), `xp_amount_item` (iron/gold nugget, emerald); 2 new tests. `runtime.rs` untouched |
+| `src/support.rs` | drain charges the selected amount (state `Arc<Mutex<i32>>`); GUI slot 8 shows/cycles amount; `/elevatorid xp` readout gains `progress` + `amount` fields |
+| `src/lib.rs` | `Mod.xp_amount` (manual `Default` = upstream default 1), threaded to tick/menu/command |
+| `tools/e2e.sh` | amount cycle readbacks per click; amount-5 exact drain (level 1/progress 0 -> level 0/progress 2); `SELFTEST=xpamt` inversion; refusal at amount 5 |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.9 (verified unused: registry main head 0.2.7, 0.2.8 in PR #2338) |
+
+### In game (hosted run 49569823946, Tier G)
+
+Red first: run 49560511987 ladder **36 passed / 2 failed** (todo amount rules).
+Green run 49569823946 (gh-slice dispatch; prepare via manual HTTPS fallback after
+SSH clone death — same steps/outputs, recorded): ladder 38 tests green. Parsed
+lines quoted: seed `elevatorid xp = 0 (level 1, progress 0, amount 1)`; cycle
+`slot8=minecraft:gold_nugget` (1->5), `minecraft:emerald` (5->10),
+`minecraft:iron_nugget` (10->1 wrap), `minecraft:gold_nugget` (select 5); charged
+ride reads `(level 0, progress 2, amount 5)` x2; emptied reads progress 0; refusal
+at amount 5 (no ride). Inverted legs each FAIL as required incl.
+`SELFTEST=xpamt: expected progress 6 … (read '…(level 0, progress 2, amount 5)', expected progress 6)`.
+(First green run 49565081960's xpamt leg died at the flaky velocity band before XP;
+re-run 49569823946 proves the inversion at the XP assert — stated.)
+Screenshots exported per protocol (`e2e-shots` artifact): all four frames read-opened
+(glyph present on arrow-true/gui-back 414/272px, absent on arrow-false/gone 0px —
+vision agrees with counts, hashes in `../_shared/evidence/elevatorid-xpamount/shots-49569823946-sha256.txt`,
+PNGs deleted locally).
+
+### Coverage (delta from slice 12)
+
+| family | status |
+|---|---|
+| XP amount cycle | `tested` — per-click slot readbacks quoted (1->5->10->1 wrap + select 5), hosted run |
+| drain at amount 5 | `tested` — level 1/progress 0 -> level 0/progress 2 parsed exact; refusal when balance < 5 |
+| XP toggle / facing slots / GUI | `tested` — slice 10-12 legs green same hosted run (gui/xp inversions FAIL as required) |
+| camouflage / mobSpawn | `blocked(...)` stands — next pin (slice 11 verdicts) |
+| everything slices 3-12 | `tested` — hosted PASS full line |
+
+### Ladder (GH-primary)
+
+Hosted red (above) -> hosted green run 49569823946: ladder green (38 tests,
+fmt/clippy), e2e default PASS + all inverted legs FAIL as required. Local package
+build x2 byte-identical on final bytes (direct tool calls; slot runner removed),
+check/fits EXIT:0. Verify 1/1.
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.9**, **184,300 B**, sha256
+`45cb0b96a635b05e9242bc58c081fcb6cd42ed81297b3da7cf678f4c77a945c9`, 261 entries.
+Changelog 0.2.9: the options GUI gains an XP amount slot cycling the per-ride
+charge 1->5->10 points (default 1 as upstream; slot 8 of the menu, balance
+readout shows level/progress/amount) — proven in game (cycle readbacks per click,
+amount-5 ride drains exactly five points, empty balance refuses).
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons);
+   reset-camo inert; XP switches runtime-global (no config-file persistence).
+4. **Config file** — switches remain constants/GUI toggles.
+5. **Suffocation** corner cases + opaque `stone` template; fall-distance unasserted.
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a
+shape override lands: slice-8 camo assertion (stand parsed on stone-camo'd
+elevator, ride + sound, screenshot agrees with BE readout, `SELFTEST=camo` FAIL).
+If a census route lands: mobSpawn ON/OFF exact `mob_spawned` counts in a dark
+Overworld rig. Otherwise: config-file family (persist GUI switches across
+restarts with a parsed reload readback).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 14 — config-file persistence for the GUI switches (0.2.10, 2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 13's
+gap 4 (**config file**): the global GUI switches (use-XP, XP amount) now persist in
+the mod's server config file across restarts; facing/hide-arrow were already
+world-persisted block states and are proved by relaunch readback.
+
+**Pin:** `7ec3f5b…` (unchanged), launcher 0.2.110 primary hosted.
+
+### Gate (measured, logged before any edit) + short re-gate verdicts
+
+Log: `../_shared/evidence/elevatorid-configfile/configfile-gate.log`. Same pin, so:
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)` (slice-11 derivation quoted; grep cites only).
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)` (placement-check force exists, census proof does not; `mob_spawned` hook present but no on-demand natural-spawn route in the End scene).
+- Upstream: `useXP`/`XPPointsAmount` are NeoForge `ModConfigSpec` server-config values (`Config.java:3,7-9`), persisted by the loader; per-block switches are block states.
+- Pin: full config system present — `register_configs` + `ConfigKind::Server` (`elevatorid-server.toml`, world `serverconfig/` override), `config_loading`/`config_reloading` text delivery, `Host::config_files().write` (WorldOnly) for write-back. No new surface needed.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `CONFIG_FILE`, `config_text(use_xp, amount)`, `parse_config` (defaults off/1, unknown amount resets, partial/garbage tolerated); 2 new tests. `runtime.rs` untouched |
+| `src/support.rs` | `persist_switches` writes the config file on every slot-7/8 GUI flip |
+| `src/lib.rs` | `register_configs` pushes the Server config with default text; `config_loading`/`config_reloading` parse and restore both switches (our mod id only) |
+| `tools/e2e.sh` | persistence phase: set facing=west + show_arrow=false + amount cycle 5->10->1->5 via GUI, quit, relaunch same world, parsed readbacks; `SELFTEST=persist` inversion |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.10 (verified unused) |
+
+### In game (hosted run 49583644207, backend=github)
+
+Red first: run 49581300498 ladder **38 passed / 2 failed** (todo config rules).
+Green run 49583644207 (ROUTE_DECISION backend=github kind=full): ladder 40 tests.
+Parsed lines: pre-restart `elevatorid:elevator_white[directional=true,facing=west,show_arrow=false]`;
+cycle `slot8=minecraft:emerald` (5->10), `iron_nugget` (10->1), `gold_nugget` (1->5);
+post-relaunch blockstate identical (`facing=west,show_arrow=false`); post-restart
+menu slots 7/8 = `minecraft:experience_bottle minecraft:gold_nugget` (use-XP ON,
+amount 5 restored from config). Inverted `SELFTEST=persist` FAILs naming observed:
+`expected slot8 minecraft:iron_nugget (amount 1) after relaunch, observed slot8=minecraft:gold_nugget slot7=minecraft:experience_bottle`.
+All prior legs (gui/xp/xpamt/loot/sound/arrow/1 inversions + default PASS) green same run.
+Exported screenshots read-opened (glyph present 294/269px, absent 117/153px — vision
+agrees, hashes in `../_shared/evidence/elevatorid-configfile/shots-49583644207-sha256.txt`, PNGs deleted).
+
+### Coverage (delta from slice 13)
+
+| family | status |
+|---|---|
+| config persistence (use-XP + amount) | `tested` — GUI set -> relaunch -> parsed slot readbacks exact (bottle/gold_nugget), hosted |
+| facing + hide-arrow persistence | `tested` — blockstate readback identical after relaunch (facing=west, show_arrow=false) |
+| config defaults/garbage | `tested` (unit) — parse defaults off/1, unknown amount resets |
+| camouflage / mobSpawn | `blocked(...)` stands — next pin (short re-gate quoted in gate log) |
+| everything slices 3-13 | `tested` — hosted PASS full line |
+
+### Ladder (GH-primary)
+
+Hosted red (above) -> hosted green run 49583644207: ladder 40 tests, e2e PASS +
+all inverted legs FAIL as required. Local package build x2 byte-identical on final
+bytes (direct tool calls; slot runner removed), check/fits EXIT:0. Verify 1/1.
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.10**, **186,266 B**, sha256
+`db3e5e51975d3e85fc0747693162763cab79920e7865f29630f5d3a2e2c99ca9`, 261 entries.
+Changelog 0.2.10: the use-XP toggle and XP amount now persist in the mod's server
+config file (written on every GUI flip, restored on world open; facing/hide-arrow
+already persist in block state) — proven by relaunch readbacks in game.
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons);
+   reset-camo inert; other upstream config values (range/sameColor/etc.) not encoded.
+4. **Suffocation** corner cases + opaque `stone` template; fall-distance unasserted.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a
+shape override lands: slice-8 camo assertion (stand parsed on stone-camo'd
+elevator, ride + sound, screenshot agrees with BE readout, `SELFTEST=camo` FAIL).
+If a census route lands: mobSpawn ON/OFF exact `mob_spawned` counts in a dark
+Overworld rig. Otherwise: encode remaining upstream config values (range,
+activationRange, precisionTarget) as GUI/config switches with parsed readbacks.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 15 — remaining upstream config values encoded (0.2.11, 2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 14's
+gap 3 remainder: `sameColor`, `range`, `activationRange`, `precisionTarget` encoded
+as GUI/config switches (slots 9-12, 2-row menu) with behaviour gates in the glue.
+`runtime.rs` stays byte-identical (frozen); all gating is in `support.rs`/`arrival.rs`.
+
+**Pin:** `7ec3f5b…` (unchanged), launcher 0.2.110 primary hosted.
+
+### Gate (measured, logged before any edit) + short re-gate verdicts
+
+Log: `../_shared/evidence/elevatorid-configvalues/configvalues-gate.log`. Same pin:
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)`.
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)`.
+- Per value: sameColor (`Config.java:22-24` default false; consumers `ElevatorHandler.java:62`, `TeleportPacket.java:126`) — planner param exists, landed const true; range (`:26-28` 384 in 3..4064; `ElevatorHandler.java:56`) — frozen planner cap 384, glue gate; activationRange (`:30-32` 6 in 1..64; `ElevatorHandler.java:79`, `TeleportPacket.java:108`) — frozen planner scan 6, cycle subset [1,2,6]; precisionTarget (`:34-36` true; `TeleportPacket.java:81-90`) — glue landing choice. Defaults preserve shipped behaviour (sameColor live default true deviates from upstream false per registry promise, recorded).
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `Switches` struct (all six values) replaces the pair config API; cycle/item/gate pure rules (`next_range`, `next_activation`, `within_range`, `activation_allows`, items); tests rewritten+extended. `runtime.rs` untouched |
+| `src/support.rs` | `SwitchLocks` (six locks, snapshot/restore); tick gates (activation+range vs re-scanned origin, same-colour param, precision landing choice); menu widened to 2 rows, slots 9-12 flips/cycles persist whole set |
+| `src/lib.rs` | `Mod.switches: SwitchLocks` (derived Default); config load restores all six |
+| `tools/e2e.sh` | values phase differentials per switch + post-restart slots 9-12 readbacks; `SELFTEST=configvalues` inversion |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.11 (verified unused) |
+
+### In game (hosted run 49625096390, backend=github)
+
+Red first: run 49592155248 ladder **38 passed / 5 failed** (todo value rules).
+Green run 49625096390 (ROUTE_DECISION backend=github kind=full): ladder 43 tests.
+Parsed lines: initial slots 9-12 `lime_dye ender_pearl spyglass beacon`; sameColor
+off jump y=67 (red takes it), on jump y=70 (red skipped); range-3 jump y=64 refused,
+range-12 y=70; activation-6 buried-origin y=67, activation-1 y=63 refused, restored
+y=67; precision-on arrival x=20.5/z=-5.5 centred, precision-off x=20.2/z=-5.8 kept;
+post-restart slots 7/8 `experience_bottle gold_nugget`, slots 9-12
+`lime_dye iron_ingot spyglass beacon` (range 12 persisted). Inverted
+`SELFTEST=configvalues` FAILs naming observed y=64.0; persist/gui/xp/xpamt/loot/
+sound/arrow/1 inversions each FAIL as required; prior legs green same run.
+(Intermediate runs fixed, stated: `target_block` item unresolvable at this pin ->
+spyglass/clock; activation tp z=-6.5 wrong cell -> -5.5; two clippy errors fixed;
+one flaky velocity-band failure re-run.)
+Exported screenshots read-opened (glyph present 294/342px, absent 0/153px — vision
+agrees, hashes in `../_shared/evidence/elevatorid-configvalues/shots-49625096390-sha256.txt`, PNGs deleted).
+
+### Coverage (delta from slice 14)
+
+| family | status |
+|---|---|
+| sameColor switch | `tested` — behaviour differential parsed (off lands red y67, on lands white y70) + restart readback |
+| range switch | `tested` — range-3 refusal y64 exact, range-12 rides y70 + persisted readback |
+| activationRange switch | `tested` — buried origin (offset 3): activation 1 refuses y63, 6 rides y67 + persisted |
+| precisionTarget switch | `tested` — centred (20.5,-5.5) vs kept (20.2,-5.8) arrival parsed + persisted |
+| camouflage / mobSpawn | `blocked(...)` stands — next pin (short re-gate quoted) |
+| everything slices 3-14 | `tested` — hosted PASS full line |
+
+### Ladder (GH-primary)
+
+Hosted red (above) -> hosted green run 49625096390: ladder 43 tests fmt/clippy
+clean, e2e PASS + all inverted legs FAIL as required. Local package build x2
+byte-identical on final bytes (direct tool calls; slot runner removed),
+check/fits EXIT:0. Verify 1/1.
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.11**, **188,457 B**, sha256
+`47ea629bd7aff046fa6954bc317a33cd2e94fd35b751056046277012bc2dada7`, 261 entries.
+Changelog 0.2.11: the remaining upstream config values are encoded as options-GUI
+switches (same-colour, range 3/12/384, activation 1/2/6, precision target), persisted
+in the server config like the XP switches and gating rides in game (defaults
+preserve shipped behaviour).
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **Remaining config values** — `resetPitchNormal`/`resetPitchDirectional` not yet encoded; range/activation cycles are subsets of upstream bounds.
+4. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons); reset-camo inert.
+5. **Suffocation** corner cases + opaque `stone` template; fall-distance unasserted.
+6. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin; otherwise pitch-reset switches.** Gap
+line: above, gaps 1-3. If a shape override lands: slice-8 camo assertion. If a
+census route lands: mobSpawn ON/OFF exact counts. Otherwise: encode
+`resetPitchNormal`/`resetPitchDirectional` (landing pitch readbacks parsed per
+switch, persisted, `SELFTEST=pitch` inversion naming observed pitch).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 16 — pitch-reset switches (resetPitchNormal/Directional), 0.2.12 (2026-12-15)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 15's
+gap 3 remainder: `resetPitchNormal`/`resetPitchDirectional` encoded as GUI/config
+switches (slots 13/14) with the landing pitch gated per kind. `runtime.rs` stays
+byte-identical (frozen, sha `ee6aa4ed109a4080f474f9906abbe2ffd07750b8a0aa8ac631d8cc3c47983025`
+tree == package); all gating is in `support.rs`/`arrival.rs`.
+
+**Pin:** `7ec3f5b…` (unchanged), launcher 0.2.110 primary hosted.
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-pitch10/pitch-gate.log`. Same pin, short
+re-gate verdicts quoted (grep cites only, no re-proof legs):
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)` (notes lines 2424/2483).
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)` (2425/2484).
+- Upstream: `resetPitchNormal` default **false** (`Config.java:46-48`), `resetPitchDirectional` default **true** (`:50-52`); consumer `TeleportPacket.java:75-77` — pitch = 0 iff `(directional && resetPitchDirectional) || (!directional && resetPitchNormal)`, else the player's current pitch; yaw = target facing iff directional.
+- Landed config (0.2.11): server toml `elevatorid-server.toml` keys `use_xp/xp_amount/same_color/range/precision/activation` (`arrival.rs` `config_text`/`parse_config`, `lib.rs` `register_configs`/`config_loading`).
+- Pin surfaces per switch: read `EntityRef::rotation(host) -> Option<[yaw,pitch]>` (`crates/horizon-mod-vocab/generated/mod_api_generated_host.rs:596`, already used `support.rs` landing path); set `EntityRef::teleport_to(host,pos,Some([yaw,pitch]))` (`:1313`, already the landing call); persist slice-14/15 pattern (`ConfigPath` write in `persist_switches`, restore in `config_loading`).
+- **Verdict per switch: both expressible, neither blocked.** No new surface needed.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `Switches` gains `reset_pitch_normal` (default false) / `reset_pitch_directional` (default true); `arrival_with(facing,current,normal,directional)` pure rule (upstream :75-77); `arrival()` delegates with the shipped constants; `reset_pitch_item` (spyglass on / clock off); config keys `reset_pitch_normal`/`reset_pitch_directional` round-trip; 1 new test (per-kind on/off + no cross-leak). `runtime.rs` untouched |
+| `src/support.rs` | `SwitchLocks` gains both locks (snapshot/restore); `landing_look` takes both switches into `arrival_with`; GUI slots 13/14 toggles persist the whole set |
+| `src/lib.rs` | no change needed (config restore already routes through `Switches`) |
+| `tools/e2e.sh` | pitch phase on a dedicated column (x=32): defaults readback, normal off keeps pitch 40, normal on levels to 0, directional on turns yaw 270 + levels, directional off turns + keeps 40; switches left flipped for the restart readback (slots 13/14 = spyglass/clock after relaunch); `SELFTEST=pitch` inversion |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.12 (verified unused: registry main has no 0.2.12; PR #2382 OPEN for 0.2.11 — not duplicated, no registry write this slice) |
+
+### TDD / ladder (GH-primary)
+
+Red first: run 49642468898 (ROUTE_DECISION backend=github kind=full) — ladder
+failed (compile: `E0063 missing fields reset_pitch_* in Switches` in the
+snapshot, the new tests/code incomplete) and e2e native-build failed on the
+same incomplete tree. Intermediate, stated: run 49643810586 e2e **PASS** full
+line (pitch readbacks exact, below) but ladder failed on fmt diffs only;
+run 49646151547 ladder unit **44 passed** but clippy failed
+(`assertions_on_constants` on a test assert, removed) and its e2e leg exited 1
+in the loot phase (set-e exit after magenta, no FAIL line — the known pickup
+flake; pitch phase not reached that run). Final: run 49647326638
+(ROUTE_DECISION backend=github kind=full) **success**: ladder 44 tests,
+fmt/clippy clean, e2e PASS full line.
+
+### In game (hosted run 49647326638)
+
+Parsed pitch lines (exact, from the mirrored e2e-human log):
+```
+pitch normal-off jump: y=67.0 yaw=33.0 pitch=40.0 (expected pitch=40)
+pitch normal-on jump: y=67.0 yaw=33.0 pitch=0.0 (expected pitch=0)
+pitch directional-on jump: y=67.0 yaw=270.0 pitch=0.0 (expected yaw=270 pitch=0)
+pitch directional-off jump: y=67.0 yaw=270.0 pitch=40.0 (expected yaw=270 pitch=40)
+post-restart menu slots 13/14: minecraft:spyglass minecraft:clock
+```
+So resetPitchNormal OFF keeps the arrived pitch 40 on a plain landing, ON
+levels it to exactly 0 (yaw kept 33); resetPitchDirectional ON turns to yaw
+270 (east) and levels to 0, OFF still turns to 270 but keeps pitch 40 — each
+switch gates only its own kind. Restart persistence exact: slots 13/14 read
+back `spyglass clock` (normal ON, directional OFF) after relaunching the
+same world. All prior legs green same run: travel/colour/obstruction/
+arrival-look (SELFTEST=1 inverted FAIL `expected y=64 … got 70.0` EXIT:1)/
+velocity/sound/recipes 16/16/loot 16/16/arrow/gui/xp/configvalues/persist.
+Exported screenshots read-opened by the agent (arrow-true/gui-back: black
+east glyph present; arrow-false/gui-gone: plain top, no glyph — vision
+agrees with pixel counts 294/0 and 0/272; hashes in
+`../_shared/evidence/elevatorid-pitch10/shots-verdict-49647326638.txt`, PNGs
+deleted locally).
+
+SELFTEST=pitch: run 49651287986 (manual-template fallback on the test branch:
+the gh-slice template carries only SELFTEST=1, so a pitch inverted step was
+added to the workflow on `test/github-actions-elevatorid` only, commit
+`37c1bff`; the push triggered the run while the GitHub API was under a
+secondary 403 rate limit — sparse backoff, recorded, never treated as a run
+failure). Conclusion **success** (default PASS + SELFTEST=1 inverted +
+SELFTEST=pitch inverted legs): `FAIL: SELFTEST=pitch: expected pitch=40 after
+a plain landing with resetPitchNormal on, observed pitch=0.0` + `EXIT:1`,
+naming the observed pitch. Exported screenshots of that run read-opened
+(glyph present/absent agrees), hashes in
+`../_shared/evidence/elevatorid-pitch10/shots-verdict-49651287986.txt`, PNGs
+deleted. Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.12**,
+**189,129 B**, sha256 `19ca4ea253f6915cb4e8c79c13a2d1de647c34dceefbbc90b1e381eae44eafdd`,
+261 entries, build ×2 byte-identical, check/fits EXIT:0. Changelog 0.2.12:
+the resetPitchNormal/resetPitchDirectional config values are encoded as
+options-GUI switches (slots 13/14), persisted in the server config, and gate
+the landing pitch per elevator kind (plain off keeps the arrived pitch, on
+levels it; directional on turns + levels, off turns + keeps) — proven by
+exact parsed pitch readbacks and a restart readback in game.
+
+### Coverage (delta from slice 15)
+
+| family | status |
+|---|---|
+| resetPitchNormal switch | `tested` — off keeps pitch 40 exact, on levels pitch 0 exact (yaw 33 kept), persisted ON across relaunch (slot13 spyglass) |
+| resetPitchDirectional switch | `tested` — on turns yaw 270 + levels pitch 0, off turns yaw 270 + keeps pitch 40, persisted OFF across relaunch (slot14 clock) |
+| camouflage / mobSpawn | `blocked(...)` stands — next pin (short re-gate quoted in gate log) |
+| everything slices 3-15 (43 baseline tests incl. configvalues/persist/facing/XP legs) | `tested` — 44 tests green, hosted PASS full line same run |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons); reset-camo inert.
+4. **Suffocation** corner cases + opaque `stone` template; fall-distance unasserted.
+5. **No logger** (no logger in the SDK).
+
+All upstream config values are now encoded (mobSpawn excepted, blocked above):
+useXP/XPPointsAmount (slice 11/13), sameColor/range/activationRange/
+precisionTarget (slice 15), resetPitchNormal/Directional (this slice).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a
+shape override lands: slice-8 camo assertion (stand parsed on stone-camo'd
+elevator, ride + sound, screenshot agrees with BE readout, `SELFTEST=camo`
+FAIL). If a census route lands: mobSpawn ON/OFF exact `mob_spawned` counts in
+a dark Overworld rig. Otherwise: fall-distance reset on arrival (upstream
+zeroes it in the teleport; assert parsed fall distance / landing y after a
+high ride, `SELFTEST=falldist` inversion naming the observed value).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 17 — fall-distance reset on arrival (0.2.13, 2026-12-16)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes
+slice 16's gap 4 remainder (**fall-distance unasserted**); camo and mobSpawn
+re-gated short and stand blocked at this pin (below).
+
+**Pin:** `7ec3f5b…` (unchanged), launcher 0.2.110 primary hosted.
+
+### Gate FIRST (measured, logged before any edit)
+
+Logs: `../_shared/evidence/elevatorid-falldist/gate1.log`, `gate2.log`,
+`falldist-gate.log`. Licence MIT exit 0; dispatch-gate OURS-on-main Update
+route exit 0 as measured; precheck exit 3 = already ported (continue).
+Manifest 0.2.12 at `7ec3f5b`, delivered 189,129 B sha `19ca4ea2…` == registry
+main head (PR #2395 MERGED; no open elevatorid PR). Author repo
+`AdLf0208/elevatormod`. No prior falldist work (resume-check clean).
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)`.
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)`.
+- **Fall premise corrected by measurement:** slice 16's "upstream zeroes it"
+  is not in the mod code (`TeleportPacket.java:90-91` only zeroes vertical
+  velocity) nor in vanilla's teleport path (26.3 `Entity` bytecode: no
+  `resetFallDistance` in `teleportSameDimension`/`teleportSetPosition`), and
+  the pin's teleport (`commands/mod.rs:1657-1667`) likewise leaves
+  `fall_distance` untouched. So a mid-fall sneak ride retained the
+  interrupted fall's damage — an upstream defect the port now fixes: the
+  ride places the rider exactly on the target top with vertical motion
+  stopped, so pre-ride fall damage has no business paying out on that
+  landing. Pin surface present: `EntityRef::reset_fall_distance`
+  (`mod_api_generated_host.rs:1258`; impl `native_entity_motion.rs:235`).
+
+## Upstream defects fixed
+
+- **Retained fall damage after a mid-fall ride.** Evidence: upstream
+  `TeleportPacket.java:90-91` (teleport + vertical zeroed, no fall reset)
+  and 26.3 `Entity` bytecode (zero `resetFallDistance` in the teleport
+  methods) beside the pin's teleport leaving `fall_distance` as-is. The
+  port calls `entity.reset_fall_distance(host)` after every successful
+  `teleport_to` (`src/support.rs`, beside the velocity restore). What a
+  user notices: sneaking mid-fall into a ride no longer takes the
+  interrupted fall's damage on landing at the target (red run below:
+  health 20.0 → 14.83 on 0.2.12 bytes at the same seeded trigger).
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/support.rs` | `entity.reset_fall_distance(host)` after a successful teleport, with the gate cite. `runtime.rs`/`arrival.rs` untouched (no pure rule needed: the SDK offers reset-to-zero only, no fall getter) |
+| `tools/e2e.sh` | fall phase after loot: survival, tp to y80 over the main column, sneak pressed mid-fall (poll window y≤72), parsed `ctl status .player.health` before/after; plain-fall-on-stone control proves the readout drops; `SELFTEST=falldist` inversion; PASS line extended |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.13 (verified unused: registry head 0.2.12, no open PR) |
+
+### In game (hosted)
+
+Red first: run 49688791704 (ROUTE_DECISION backend=github kind=full override;
+Circle dispatch HTTP 403 recorded in `red-dispatch.log`) — ladder 44 tests
+green, e2e FAIL at the fall assert: sneak pressed at y=71.41564586078748,
+ride to y=64.0, health 20.0 → **14.833333015441896**, `EXIT:1`.
+Green: run 49690855713 **success** (push-triggered on the test branch carrying
+an added inverted `SELFTEST=falldist` step, commit `da5c2a9`, test-branch
+only; the prepare push's run 49690536479 auto-cancelled by concurrency):
+ladder 44 tests fmt/clippy clean; same seeded trigger y=71.41564586078748,
+after-ride health **20.0** (before 20.0); plain-fall control health
+**10.833333015441896** (readout live); all prior legs green same run.
+Inverted: `SELFTEST=falldist` FAIL + `EXIT:1` (`expected 13, observed 20.0`);
+template `SELFTEST=1` FAIL at blocked-target (`expected y=64…, got 70.0`).
+Exported screenshots read-opened by the agent (arrow-true glyph present,
+arrow-false plain, gui-back east glyph, gui-gone plain — vision agrees with
+pixel counts 276/135 and 153/270; hashes in
+`../_shared/evidence/elevatorid-falldist/shots-49690855713-sha256.txt`, PNGs
+deleted locally).
+
+### Coverage (delta from slice 16)
+
+| family | status |
+|---|---|
+| fall-distance reset on arrival | `tested` — mid-fall sneak ride (trigger y=71.4156…, seeded identical in red/green/falldist legs): health 20.0→20.0 after fix, 20.0→14.83 before; plain-fall control 20.0→10.83; `SELFTEST=falldist` FAIL naming observed 20.0 |
+| camouflage / mobSpawn | `blocked(...)` stands — short re-gate quoted in gate log |
+| everything slices 3-16 | `tested` — hosted PASS full line same run (44 tests) |
+
+### Ladder (GH-primary)
+
+Hosted red 49688791704 → hosted green 49690855713 (above). Local package
+build ×2 byte-identical on final bytes (bare `cargo horizon-mod build`,
+`rm -f Cargo.lock` before each; slot runner removed), check/fits EXIT:0.
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.13**, **189,344 B**, sha256
+`be2a1014946db2238504e6f9cd84567a3600a9c5a609dad5761a828de69b3770`, 261 entries,
+version-inside 0.2.13. Changelog 0.2.13: a ride now resets the rider's fall
+distance on arrival, so a sneak ride triggered mid-fall no longer lands with
+the interrupted fall's damage (upstream keeps it — recorded defect fix) —
+proven in game (health 20.0 unchanged across a seeded mid-fall ride, plain
+fall control damaged, inverted leg fails naming the observed health).
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons); reset-camo inert.
+4. **Suffocation** corner cases + opaque `stone` template (`noOcclusion` not expressed).
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a
+shape override lands: slice-8 camo assertion (stand parsed on stone-camo'd
+elevator, ride + sound, screenshot agrees with BE readout, `SELFTEST=camo`
+FAIL). If a census route lands: mobSpawn ON/OFF exact `mob_spawned` counts in
+a dark Overworld rig. Otherwise: suffocation corner-case differential —
+glass/leaves cell above a target (pure shape rule vs `isSuffocating`
+semantics; assert skip/ride per shape with parsed landing y,
+`SELFTEST=suff` inversion naming observed y).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 18 — suffocation corner-case differential (evidence-only, 0.2.13 kept, 2026-12-16)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes
+slice 17's gap 4 remainder (**suffocation corner cases**). Camo/mobSpawn
+short re-gate quoted only: `blocked(trait:BlockPart no shape override at 7ec3f5b)`
+/ `blocked(no deterministic spawn census route at this pin)` — stand.
+
+**Pin:** `7ec3f5b…` (unchanged). **Evidence-only:** no `src/` change, no bump —
+the package stays **0.2.13, 189,344 B, sha256
+`be2a1014946db2238504e6f9cd84567a3600a9c5a609dad5761a828de69b3770`** (rebuilt
+×2 locally byte-identical after the harness edit; PR #2453 for 0.2.13 is OPEN,
+nothing published by this slice).
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-suff/gate1.log`. Licence MIT exit 0;
+dispatch-gate OURS-on-main Update exit 0; manifest/package re-measured above;
+merge state: PR #2453 OPEN (`Update elevatorid 0.2.13`), main entry head
+still 0.2.12.
+- **Upstream semantics:** skip a target whose above-cell suffocates
+  (`ElevatorHandler.java:61`, `TeleportPacket.java:133-134` `isValidPos =
+  !above.isSuffocating(...)`); a suffocating cell above the origin aborts the
+  whole attempt (`ElevatorHandler.java:81-83`).
+- **Vanilla predicate (26.3 bytecode):** `isSuffocating` =
+  in `CAUSES_SUFFOCATION` tag (#blocks_motion: 340-entry
+  blocks_motion_no_leaves incl. glass/stairs/slabs/stone, plus #leaves) AND
+  collision shape covers the whole cube volume (`Block$1.load`: NOT_SAME join
+  of `Shapes.block()` vs shape is empty — union coverage, not bounds).
+- **Port predicate** (`src/support.rs:422-443`): suffocating iff any single
+  collision box covers the whole cell. Predictions recorded in the gate log
+  before running: glass/leaves cover → skip (y=70); stairs/slab/air do not →
+  ride (y=67); stone above origin aborts (stay), air lets it ride.
+
+### In game (hosted run 49698162592, backend=github; ROUTE_DECISION said circle, ledger 28315/30000)
+
+All predictions held on the 0.2.13 bytes — no defect, no fix, no bump:
+```
+suff glass:  block67=minecraft:glass jump y=70.0 (expected 70)
+suff leaves: block67=minecraft:oak_leaves[distance=7,persistent=false,waterlogged=false] jump y=70.0 (expected 70)
+suff stairs: block67=minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false] jump y=67.0 (expected 67)
+suff slab:   block67=minecraft:oak_slab[type=bottom,waterlogged=false] jump y=67.0 (expected 67)
+suff air:    block67=minecraft:air jump y=67.0 (expected 67)
+suff origin-abort stone above 63: y=65.0 (expected 65)
+suff origin control air above 63: y=67.0 (expected 67)
+```
+Fall-distance leg green same run (trigger y=71.41564586078748, health
+20.0→20.0, plain-fall control 10.83). Inverted: `SELFTEST=suff` FAIL +
+`EXIT:1` (`suff glass: expected y=67, got 70.0`); template `SELFTEST=1` FAIL
+as required. Ladder 44 tests, fmt/clippy clean. Exported screenshots
+read-opened (glyph present/absent agrees with pixel counts; hashes in
+`../_shared/evidence/elevatorid-suff/shots-49698162592-sha256.txt`, PNGs
+deleted). RUN note: prepare push run 49698069274 auto-cancelled by
+concurrency when the suff-step push (41f626b, test branch only) landed.
+
+### Coverage (delta from slice 17)
+
+| family | status |
+|---|---|
+| suffocation shapes above target (glass/leaves skip; stairs/slab/air ride) | `tested` — parsed landing y exact per shape above, hosted run 49698162592; `SELFTEST=suff` fails naming observed y=70.0 |
+| suffocation above origin (abort vs ride differential) | `tested` — stone-above-origin stays y=65.0, air control rides y=67.0, same run |
+| camouflage / mobSpawn | `blocked(...)` stands — short re-gate quoted in gate log |
+| everything slices 3-17 | `tested` — hosted PASS full line same run (44 tests) |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons); reset-camo inert.
+4. **Opaque `stone` template** (`noOcclusion` not expressed); suffocation union-coverage vs single-box corner remains theoretical only — every vanilla shape tested agrees (gate log).
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a
+shape override lands: slice-8 camo assertion (stand parsed on stone-camo'd
+elevator, ride + sound, screenshot agrees with BE readout, `SELFTEST=camo`
+FAIL). If a census route lands: mobSpawn ON/OFF exact `mob_spawned` counts in
+a dark Overworld rig. Otherwise: GUI fidelity remainder — upstream's absolute
+facing buttons are already slots; encode the remaining upstream GUI widget
+difference that is expressible (reset-camo stays inert while camo blocked) or
+close the opaque-template gap if a `noOcclusion` content switch lands
+(parsed light/shape readout per template, `SELFTEST=template` inversion).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+---
+
+## Slice 19 — noOcclusion expressed (0.2.14, 2026-12-18)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 18's
+gap 4 remainder (**opaque `stone` template; `noOcclusion` not expressed**); camo and
+mobSpawn re-gated short and stand blocked at this pin (below).
+
+**Pin:** `7ec3f5b…` (unchanged), launcher 0.2.110 primary hosted.
+
+### Gate FIRST (measured, logged before any edit)
+
+Logs: `../_shared/evidence/elevatorid-occlusion/gate1.log`, `gate2.log`. Licence MIT
+exit 0; dispatch-gate OURS-on-main Update exit 0; registry main head **0.2.13**
+(PR #2453 MERGED 2026-12-16T02:32Z; no open elevatorid PR) → next version 0.2.14
+unused; manifest 0.2.13; delivered 189,344 B sha `be2a1014…` re-measured.
+- **Jar (fresh):** `ElevatorBlockBase.class` constant pool carries `noOcclusion`
+  (strings read of the carried jar; no decompiling) beside `useShapeForLightOcclusion`/
+  `getOcclusionShape` → upstream's block is noOcclusion.
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)` —
+  `trait:BlockPart` 85 methods, shape/collision-named only `item_after_vertical_collision`,
+  `rail_valid_shape`, `update_shape` (a state choice); `block_render_visibility`'s own doc
+  says "light, collision and the server are untouched"; `BlockProperties` has no
+  shape/collision field.
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)` — 21
+  spawn-named hooks exist (`mob_spawned`, `mob_spawn_placement_check`, …) but the End
+  scene has no natural attempts and summon bypasses the rule.
+- **noOcclusion is expressible at 7ec3f5b:** `type:BlockProperties.occludes` ("`false`:
+  the block occludes nothing, so its neighbours' faces are drawn and light passes it
+  (`BlockBehaviour.Properties.noOcclusion`)"), mapped in the pin's `mod_content.rs`
+  (`occludes == Some(false)` → `can_occlude=false`, `solid_render=false`, non-solid
+  dampening) and honoured by `light.rs` (`!can_occlude` skips shape occlusion). The 16
+  port block declarations carried 0 of 16.
+
+### What changed
+
+| file | change |
+|---|---|
+| `data/elevatorid/horizon/block/elevator_*.json` (16) | `properties.occludes: false` (upstream `noOcclusion`) |
+| `README.md` | the "not `noOcclusion`" sentence replaced by the declared occlusion; the stale "not do yet" list (options screen, arrow state, XP, teleport sound, `serverconfig`) corrected to what 0.2.6–0.2.12 ported; test count 15 → 44 |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.14 (verified unused: main head 0.2.13, no open PR) |
+| `tools/e2e.sh` | template-fidelity phase (sealed stone corridor + glowstone; `ctl light` at/beyond the elevator cell, stone differential, `SELFTEST=template` inversion) and the `(selftest, must fail)` marker on the blocked-target `SELFTEST=1` failure so the hosted inverted-leg contract accepts it |
+
+`src/` untouched (runtime `ee6aa4ed…`, support `53255644…`, arrival `7f5712c8…`,
+lib `cdfa3796…`; each inside the delivered package equal to the tree).
+
+### TDD (red first, hosted)
+
+No Rust rule exists for a content-declaration property, so the family's fail-capable
+test is the in-game assertion (parity rule): the harness phase was pushed alone and ran
+against the old package first.
+- RED run 50197596877 (backend=groundbox): ladder success; e2e FAIL
+  `template elevator: light at the elevator=0 beyond=0 (expected e and d)` →
+  `FAIL: light inside the elevator cell: expected e (14), got 0` EXIT:1.
+- Candidate runs 50199595474 and 50240771568: ladder success; e2e FAIL on the
+  documented velocity-band flake (`rest x=0.6124199638633859` / `0.6161124625035239`
+  not in `[0.62,0.95]`) EXIT:1 before the template phase → re-run, assertion untouched.
+- Queued run 50203568383 sat `queued` on the saturated Sengi pool for 4 h (Sengi 8/8,
+  GitHub-hosted under its 20-job limit) → cancelled and re-routed to GitHub-hosted.
+- Run 50234695211 (github): default leg PASS incl. `template elevator: light at the
+  elevator=e beyond=d` and `template stone differential: … 0 and 0`; job failed only
+  because the `SELFTEST=1` inversion's FAIL line lacked the workflow's
+  `(selftest, must fail)` marker → harness marker added (tools/e2e.sh is not packed).
+- GREEN run 50236579151 (ROUTE_DECISION backend=github kind=full override=--backend):
+  ladder 44 tests green (0 warnings, fmt clean); default e2e **PASS + EXIT:0**;
+  `SELFTEST=1` inverted **FAIL + EXIT:1**
+  (`expected y=64 (skipping the blocked 66), got 70.0 (selftest, must fail)`).
+- Inverted `SELFTEST=template` run 50238421757 (success): **FAIL + EXIT:1**
+  (`SELFTEST=template: expected the opaque-template read 0/0, observed at=e beyond=d (selftest: must fail)`).
+
+### Package (hosted, x2 byte-identical)
+
+README drift found by `verify-sdk-package.py` (`differs: README.md`): `gh-slice.sh prepare`
+does not carry README.md, so the branch's old README was packed. README committed to the
+test branch (22ab980, then 160f6b6 for the truth pass) and the pipeline re-run; final
+run 50243884716: ladder 44 tests, 0 warnings, fmt clean; default PASS + EXIT:0;
+`SELFTEST=1` FAIL + EXIT:1; template `e`/`d` + stone `0/0`.
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.14**, **189,605 B**, sha256
+`e336666b875bf94e9c61c983ab287d3f543c25822632bf9fa786586cda29126d`, 261 entries, no
+`Cargo.lock`; `BUILD_CMP=identical`; check `EXIT:0` (`elevatorid 0.2.14 (native-mod,
+native-1/7ec3f5b…/e59da90…, for 26.3)`), fits `7ec3f5b made for` `EXIT:0`;
+`verify-sdk-package.py elevatorid`: 1/1, every packed file the tree's bytes.
+
+Visual: screenshots read-open 4 frame(s), sha256 8855d716…(arrow-true), 1296b80e…(arrow-false), 1373eeb5…(gui-back), 35c0c3b7…(gui-gone), verdict recorded (vision agrees with parsed counts), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full override=--backend); single backend: no other backend ran (a Sengi dispatch queued 4 h on the saturated pool, run 50203568383, was cancelled before it started)
+
+### Coverage (delta from slice 18)
+
+| family | status |
+|---|---|
+| `noOcclusion` / light dampening of the 16 blocks | `tested` — `occludes: false` declared; parsed `ctl light`: elevator cell 14 (`e`), beyond 13 (`d`), stone differential 0/0; `SELFTEST=template` fails naming observed |
+| camouflage / mobSpawn | `blocked(...)` stands — short re-gate quoted in gate logs |
+| everything slices 3-18 | `tested` — hosted PASS full line same run |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons); reset-camo inert.
+4. **Suffocation** corner cases (union-coverage vs single-box theoretical only).
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a shape
+override lands: slice-8 camo assertion (stand parsed on stone-camo'd elevator, ride +
+sound, screenshot agrees with BE readout, `SELFTEST=camo` FAIL). If a census route
+lands: mobSpawn ON/OFF exact `mob_spawned` counts in a dark Overworld rig. Otherwise:
+suffocation union-coverage differential (a multi-box cell whose union covers the cube,
+assert skip with parsed landing y, `SELFTEST=suff` inversion naming observed y).
+
+Skills: superpowers/using-superpowers,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 20 — suffocation is each block's own registered rule (0.2.15, 2026-12-18)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 18's gap 4
+remainder (suffocation semantics), closes the union-coverage question by measurement, and
+re-gates camo/mobSpawn (both stand blocked at this pin, below).
+
+**Pin:** `7ec3f5b…`, launcher 0.2.110, hosted pipeline (GitHub Actions).
+
+### Gate FIRST (measured, logged before any edit)
+
+Logs: `../_shared/evidence/elevatorid-suff-union/gate-camo-mobspawn.log`, `scan.log`,
+`scan-rerun.log`. Licence MIT exit 0; dispatch-gate OURS-on-main Update exit 0; registry main
+head **0.2.14** (no open elevatorid PR) -> next version 0.2.15 unused; manifest 0.2.14; delivered
+189,605 B sha `e336666b…` re-measured. One-writer: no elevatorid lease/process of another live
+session; a predecessor's partial work (gate log, scan, red tests) was adopted finish-only after
+re-verification.
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)` — BlockPart's
+  85 methods name only `item_after_vertical_collision`, `rail_valid_shape` and `update_shape`
+  (a state choice returning `Option<BlockState>`); none supplies or overrides a block's
+  collision boxes.
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)` — 21
+  spawn-named hooks exist (`mob_spawned` listen, `mob_spawn_placement_check` force) but
+  natural rolls are stochastic, the End scene has no natural attempts and summon bypasses
+  placement.
+- **Suffocation defect (the real family):** the port asked only "does one collision box cover
+  the cell", but the game's `isSuffocating` is each block's **own registered predicate**
+  (`horizon-client/src/mobs/suffocation.rs::bind`, a port of `Blocks`' registrations):
+  `farmland`/`dirt_path`/`mud`/`soul_sand` always; `piston`/`sticky_piston` iff retracted;
+  `mangrove_roots`/`moving_piston` never; glass, tinted and stained glass, copper grates and
+  `*_leaves` never; shulker boxes iff closed; every other block iff in
+  `#minecraft:causes_suffocation` **and** its collision shape equals the cube
+  (`horizon-world/src/suffocation.rs`, XOR join). The old port skipped on glass (the game
+  rides) and rode past farmland (the game skips) — a behaviour difference, not a corner case.
+- **Union question closed by measurement:** the whole 26.3 collision export scanned
+  (30,157 non-empty states; the pin's greedy decomposition re-implemented and checked against
+  `horizon-core/src/geometry/shape.rs:1077`): 3,348 covering states, **0 multi-box shapes
+  whose union covers the cell**, **0 states where any-box-covers differs from union-covers**.
+  The 5,566 uncached (dynamic) states are 298 ids of thin/contextual shapes (signs, banners,
+  vines, rails, buttons, plates, fence gates, walls, plants, fluids); none tiles the cube. The
+  union case is therefore provable by unit test only; the in-game differentials are the
+  per-block rules.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `SuffocationRule` enum, `suffocation_rule` (the pin's bind table), `covers_the_cell` (union coverage by coordinate compression), `suffocates` (the rule applied); 7 new tests, written red first. `runtime.rs` untouched |
+| `src/support.rs` | `Column::suffocating` reads the block id, `#minecraft:causes_suffocation` membership (`Host::block_in_tag`), the `extended` state and the collision boxes, then asks `suffocates` |
+| `tools/e2e.sh` | suff phase re-stated to the real rules: farmland always skips, glass/leaves/chorus_flower/stairs/slab/air ride, stone the tagged covering skip; origin abort/control kept; `SELFTEST=suff` inverts farmland |
+| `README.md`, `horizon-mod.toml` | suffocation description and the manifest's stale "not ported" list corrected |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.15 (verified unused: main head 0.2.14, no open PR) |
+
+### TDD (red first, hosted)
+
+RED run 50299430726 (workflow_dispatch, GitHub-hosted, branch commit `fbb28252`): ladder unit
+**44 passed / 7 failed** — exactly the new tests
+(`a_full_box_covers_the_cell_and_a_slab_does_not`,
+`two_halves_cover_the_cell_even_though_neither_half_does`,
+`boxes_with_a_corner_gap_do_not_cover_the_cell`,
+`glass_and_leaves_never_suffocate_however_full`,
+`farmland_suffocates_although_its_shape_is_short`,
+`a_tagged_covering_block_suffocates_and_an_untagged_one_does_not`,
+`an_extended_piston_does_not_suffocate`) panicking on the `todo!()` bodies at
+`arrival.rs:548/560`; e2e job skipped by the `needs: ladder` gate, `EXIT:101`. (A predecessor's
+Sengi dispatch of the same red commit, run 50274852923, sat queued on the saturated pool and
+was cancelled unstarted; the GitHub re-dispatch is the recorded red.)
+
+### In game (hosted)
+
+GREEN run 50301157584 (push, GitHub-hosted): ladder **51 tests, 0 warnings, fmt clean**;
+default e2e **PASS + EXIT:0** with the suff lines `farmland … y=70.0 (expected skip)`,
+`stone … y=70.0 (expected skip)`, `glass … y=67.0 (expected ride)`,
+`leaves … y=67.0 (expected ride)`, `chorus_flower: block67=minecraft:air … y=67.0 (expected ride)`,
+`stairs … y=67.0 (expected ride)`, `slab … y=67.0 (expected ride)`, `air … y=67.0 (expected ride)`,
+origin-abort `y=65.0 (expected 65)` and origin control air `y=67.0 (expected 67)`; the generic
+inverted leg FAILed as required: `expected y=64 (skipping the blocked 66), got 70.0
+(selftest, must fail)` + `EXIT:1`. The chorus_flower block did not survive placement (reads
+air), so that case is an air read, not an untagged-covering proof (unit-tested only).
+`SELFTEST=suff` run 50304083844 (workflow_dispatch, `selftest_name=suff`): inverted leg
+FAILed as required: `FAIL: suff farmland: expected a ride above the 66 target, got y=70.0
+(selftest: must fail)` + `EXIT:1`. Final README-synced run 50307583858: ladder 51 tests,
+e2e success, package redeployed.
+
+Visual: screenshots read-open 4 frame(s), sha256 4aec671a…(arrow-true), 02b33658…(arrow-false), 51ac225b…(gui-arrow-back), 70569968…(gui-arrow-gone), verdict recorded (gui pair agrees with parsed counts; world-arrow pair consistent but not a confident glyph read), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full override=--backend for the red run; green runs push-triggered on ubuntu-24.04); single backend: no other backend ran (the predecessor's Sengi dispatch of the red commit was cancelled unstarted)
+
+### Coverage (delta from slice 19)
+
+| family | status |
+|---|---|
+| per-block suffocation rules | `tested` — farmland skips (Always) and glass/leaves ride (Never) in game, the two directions the old port got wrong; stone skips (tagged covering), stairs/slab/air ride; origin abort/control exact. Piston (`NotExtendedPiston`) and shulker (`ClosedShulker`) rules unit-tested |
+| union coverage (multi-box) | `tested` (unit: two halves cover, corner gap does not) + closed by measurement: 0 multi-box covering states over the whole 26.3 table, any-box == union on all 30,157 non-empty states |
+| camouflage / mobSpawn | `blocked(...)` stands — short re-gate quoted in the gate log |
+| everything slices 3-19 | `tested` — hosted PASS full line same run (51 tests) |
+
+### Ladder (GH-primary)
+
+Hosted red 50299430726 -> hosted green 50301157584 -> `SELFTEST=suff` 50304083844 -> final
+README-synced 50307583858 (README committed to the test branch via the contents API after the
+known `prepare` README exclusion; package redeployed). The first green attempt 50300446202
+failed on one fmt diff in `support.rs` (fixed, re-pushed).
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.15**, **192,166 B**,
+sha256 `055cee2485eb748ddcf74be3c4e05d273d5fbc07e84be2b488cb2f8d2e3758ad`, 261 entries,
+`BUILD_CMP=identical` (two builds), check `EXIT:0`, fits `7ec3f5b made for` `EXIT:0`,
+`verify-sdk-package.py` 1/1. Changelog 0.2.15: the cell above an elevator now suffocates by the
+same rule the game registers for that block (glass and leaves never, farmland always, a piston
+only retracted, a shulker box taken as closed, otherwise the causes_suffocation tag and the
+union of the collision shape covering the cell) instead of a bare full-shape test.
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **Shulker-open detection** — a shulker box read from the column is taken as closed, as the
+   pin's own `state_suffocating` does; an open one would need a world query.
+4. **GUI fidelity remainder** — chest-menu encoding (vs upstream checkboxes/buttons); reset-camo inert.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a shape override
+lands: slice-8 camo assertion (stand parsed on stone-camo'd elevator, ride + sound, screenshot
+agrees with BE readout, `SELFTEST=camo` FAIL). If a census route lands: mobSpawn ON/OFF exact
+`mob_spawned` counts in a dark Overworld rig. Otherwise: GUI fidelity remainder — encode the
+options menu as upstream's own widget set (absolute facing buttons already slots; the chest
+menu vs checkboxes/buttons difference) and assert each parsed state transition plus a
+screenshot of the open screen, `SELFTEST=gui` FAIL naming the observed item.
+
+Skills: superpowers/using-superpowers,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 21 — GUI widget visibility + camo/mobSpawn/widget-set re-gates (0.2.16, 2026-12-18)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 20's
+`## Next slice`: re-gate camo + mobSpawn at the pin (both stand), then the GUI fidelity
+remainder. The widget-set encoding itself is `blocked(...)` at this pin (below); what is
+expressible and proven here is upstream's widget **visibility** rule and the remaining
+parsed GUI transitions through real clicks.
+
+**Pin:** `7ec3f5b…` (unchanged since slice 7), launcher 0.2.110, hosted pipeline.
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-guiwidgets/gate.log`. Licence MIT exit 0; dispatch-gate
+OURS-on-main Update exit 0; registry main head **0.2.14**, PR #2928 OPEN for 0.2.15
+(mergeable CONFLICTING) -> next version 0.2.16 unused; manifest 0.2.15 at the gate; delivered
+192,166 B sha `055cee24…` re-measured.
+
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)` — 85
+  BlockPart methods, shape/collision-named only `item_after_vertical_collision`,
+  `rail_valid_shape`, `update_shape` (a state choice); `block_render_visibility` says
+  "light, collision and the server are untouched"; `BlockProperties` has no shape field.
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)` — the
+  spawn-named surface is listen/force checks (`mob_spawned`,
+  `mob_spawn_placement_check`, `mob_spawn_position_check`, `potential_spawns`, …), no
+  on-demand attempt at a chosen cell; natural rolls are stochastic, the End scene has no
+  natural attempts, summon bypasses placement.
+- **Widget set blocked:** `blocked(widget set: menu_button needs a mod block entity; the
+  mod-menu screen hooks are BE-gated; BE-backed content blocks lose collision at 7ec3f5b
+  [slice 8])` — a mod container button reaches a mod only through
+  `mod_menu_button` (needs `BlockEntity::Mod` at the menu pos, `shared.rs:3387-3406`;
+  `mod_menu_at` reads the block's mod container, `:3252-3256`; `lan_stations.rs:941-967`),
+  and the part `screen`/`screen_draw`/`screen_click` hooks are asked only for a mod menu
+  opened by a BE-backed block (`book_screen/open.rs:37-49,88-99`). The elevator has no BE,
+  and slice 8 measured BE-backed content blocks as collisionless at this pin.
+- Upstream widget set re-cited (clone `129614f8`, `ElevatorScreen.java:49-82`): directional
+  checkbox always, hide-arrow checkbox + four absolute facing buttons only while
+  directional, reset-camo button always (active iff camouflaged).
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/arrival.rs` | `gui_slot_visible` (hide-arrow + facing widgets only while directional; directional + reset always) + 1 test. `runtime.rs` untouched (`ee6aa4ed…`) |
+| `src/support.rs` | `gui_items` leaves a hidden widget's slot empty |
+| `tools/e2e.sh` | GUI phase: directional toggle through a real click -> slots 1-5 empty, hidden-widget clicks inert, toggle back -> shown; south facing slot; inert reset-camo slot; screenshot of the open screen; `SELFTEST=gui` now inverts the visibility assertion and names the observed state + slot item |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.16 (verified unused: main head 0.2.14, 0.2.15 carried by open PR #2928) |
+| `README.md` | test count 51 -> 52, the widget-visibility sentence |
+
+### TDD (red first, hosted)
+
+RED run 50386845295 (`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`):
+fmt `EXIT:0`; ladder unit **51 passed / 1 failed** — exactly
+`arrival::tests::the_hide_arrow_and_facing_widgets_show_only_on_a_directional_elevator`
+panicking on the `todo!()` (`arrival.rs:383`); e2e skipped by the `needs: ladder` gate,
+`EXIT:101`.
+
+### In game (hosted run 50399385886)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`; ladder **52 tests**,
+0 warnings, fmt clean; package built twice byte-identical; check/fits `EXIT:0`; default
+e2e **PASS + `EXIT:0`**; `SELFTEST=gui` inverted leg **FAIL + `EXIT:1`**.
+
+The new phase's parsed lines from the PASS run (mirrored `github-actions-probes/elevatorid/run-50399385886/`):
+
+```
+after the directional-off click: elevatorid:elevator_white[directional=false,facing=east,show_arrow=true]
+plain menu slot1..5: none (five lines)
+after clicking the hidden widgets: elevatorid:elevator_white[directional=false,facing=east,show_arrow=true]
+after the south facing click: elevatorid:elevator_white[directional=true,facing=south,show_arrow=true]
+after the reset-camo click: elevatorid:elevator_white[directional=true,facing=south,show_arrow=true]
+```
+
+Inverted leg (same run): `FAIL: SELFTEST=gui: expected directional=true with the
+hide-arrow widget shown after the toggle click, observed
+elevatorid:elevator_white[directional=false,facing=east,show_arrow=true] slot1=none
+(selftest: must fail)` + `EXIT:1`. The standing `SELFTEST=1` (blocked target) leg is
+unchanged and was not part of this dispatch's input (a family inversion per run); it was
+proven green-inverted in slices 7-20.
+
+Honest attempt record (all re-runs with assertions untouched except my own harness bug):
+50387852521 and 50389622002 failed the documented velocity-band flake
+(`rest x=0.6057` / `0.6161` vs `[0.62,0.95]`); 50390812775 the arrow pixel-count boundary
+(false 135 vs threshold 135 from true 271); 50392550068 my new phase clicked menu indices
+instead of screen slot ids (300+) and did not toggle; 50394645692 a raw local `tools/e2e.sh`
+push reverted the hosted path adaptation (`craft_check.py` not found); 50395957334 reached
+the gui inversion but its FAIL lacked the workflow's `(selftest: must fail)` marker. Fixed in
+the harness only; no assertion of an earlier family was weakened.
+
+### Coverage (delta from slice 20)
+
+| family | status |
+|---|---|
+| widget visibility (hide-arrow + facing only while directional) | `tested` — a real slot-300 click clears directional, slots 1-5 parse `none`, a second click restores them all |
+| directional toggle transition | `tested` — parsed `directional=false` then `true`, the widget set following |
+| hidden-widget clicks | `tested inert` — clicks on 301/302 leave the state string unchanged |
+| facing south slot | `tested` — parsed `facing=south` |
+| reset-camo slot | `tested inert` — parsed state unchanged |
+| the widget set itself (upstream checkboxes/buttons) | `blocked(widget set: menu_button needs a mod block entity; mod-menu screen hooks BE-gated; BE blocks lose collision at 7ec3f5b)` |
+| camouflage / mobSpawn | `blocked(...)` stands — re-gated in the gate log |
+| everything slices 3-20 | `tested` — hosted PASS full line (same run) |
+
+### Ladder (GH-primary)
+
+Hosted red (above) -> hosted green 50399385886: ladder 52 tests, package x2 identical,
+check/fits EXIT:0, e2e PASS + `SELFTEST=gui` inverted FAIL as required. Two queued
+dispatches were cancelled unstarted (run 50368361990 sat 2 h on the saturated Sengi pool;
+the helper's GitHub path then re-resolved a completed run id, so the runs above were
+dispatched with `gh workflow run` on the same branch after the helper printed its
+`ROUTE_DECISION`).
+
+Artifact: `ports/elevatorid/elevatorid.hmod`, **0.2.16**, **192,565 B**, sha256
+`33310ad6724790fc355c16187a7974f76c2ce3eed12c6f8491434a00aa99ef11`, 261 entries,
+`BUILD_CMP=identical` (two builds), check `EXIT:0`, fits `EXIT:0`, deployed by
+`gh-slice.sh mirror` from `hmod-package-50399385886`. Changelog 0.2.16: the options
+menu now follows upstream's widget visibility — the hide-arrow checkbox and the four
+facing buttons exist only while the elevator is directional (their slots are empty
+otherwise) — proven in game by real clicks and parsed state transitions, with the
+inverted leg failing on the observed state.
+
+Visual: screenshots read-open 5 frame(s), sha256 8b25b01f…(arrow-true), 77d8614e…(arrow-false), 5c82e4f5…(gui-arrow-gone), 26f22bde…(gui-arrow-back), a701fdaf…(gui-open), verdict recorded (all five agree with the parsed assertions; the open screen matches the parsed menu slot for slot), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried (a Sengi-routed dispatch, run 50368361990, was cancelled unstarted while queued on the saturated pool)
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **The options widget set** — `blocked(widget set: menu_button needs a mod block entity; BE-backed blocks lose collision at 7ec3f5b)`; the chest-menu encoding remains.
+4. **Reset-camo widget** stays inert while camouflage is blocked.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Block placement state (`facing` from the player's look).** Gap line: not a listed gap
+yet, found while re-citing upstream `ElevatorBlockBase.java` in this slice's gate:
+upstream is a `HorizontalDirectionalBlock`, so a placed elevator faces the opposite of
+the player's horizontal look, while this port's 16 declarations only ever default
+`facing=north` (no `state_for_placement` hook is implemented; the pin has the
+`StateForPlacement` hook). Fits the `logic` tier (placement callback, no renderer).
+Concrete assertion: place an elevator while looking east, read the placed state back
+(`ctl block` -> `facing=…` = the expected opposite), repeat per look direction, and
+`SELFTEST=placement` inverts the expected facing and must FAIL naming the observed one.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 22 — placement-facing premise checked: not a gap (0.2.16 kept, 2026-12-19)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. The brief asked for
+"block placement state (`facing` from the player's look)" through the pin's
+`StateForPlacement` hook, on the premise that upstream's `HorizontalDirectionalBlock`
+makes a placed elevator face the opposite of the player's horizontal look. Measured
+against the artefact, that premise does not hold, so **nothing was changed**: no `src/`
+or `data/` edit, no version bump, and the delivered package stays **0.2.16, 192,565 B,
+sha256 `33310ad6724790fc355c16187a7974f76c2ce3eed12c6f8491434a00aa99ef11`**.
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-placement/gate.log`. Licence MIT exit 0;
+dispatch-gate OURS-on-main Update exit 0. Registry main head **0.2.14**; open PR
+**#2928** `Update elevatorid 0.2.16` (`submit/elevatorid-0.2.15`, mergeable
+CONFLICTING); manifest 0.2.16; delivered 192,565 B sha `33310ad6…` re-measured
+(261 entries). One writer: no other elevatorid process or lease (`ps`, slot registry).
+
+### The premise, checked against the artefact
+
+- **Upstream does not override placement.** `javap -p` on the carried jar's
+  `com/vsngarcia/ElevatorBlockBase.class` and `com/vsngarcia/neoforge/ElevatorBlock.class`:
+  **0 occurrences of `getStateForPlacement`** in their member lists. The only reference in
+  the clone is the camouflage path (`ElevatorBlockBase.java:86`, the held block's state)
+  and a comment in `ElevatorBlockEntityBase.java:97`. The registered default state is
+  `facing=north, directional=false, show_arrow=true` (`ElevatorBlockBase.java:53-58`).
+- **`HorizontalDirectionalBlock` has no base placement rule.** In Minecraft 1.21.1 its
+  members are `codec`, `rotate`, `mirror` (+ the `FACING` field); `getStateForPlacement`
+  is inherited from `Block` (javadoc URLs recorded in the gate log). At the pin the
+  port_map row says the same: rotate/mirror/`<clinit>` only, "its concrete subclasses
+  carrying their own rows" (`tools/port_map/class-batch-005.tsv`), and `placement_class`
+  has **no `Class::HorizontalDirectional` arm** (`horizon-world/src/level/place.rs`);
+  with no class rule the block keeps its default state (`placement_at` fallback).
+- So a placed elevator in upstream keeps `facing=north`, exactly as this port does. The
+  `state_for_placement` hook exists at the pin (`hooks/state_for_placement.rs`), but using
+  it to turn the block would **add** behaviour the mod does not have (a deviation the
+  campaign forbids without an explicit owner ruling).
+
+### Coverage (delta from slice 21)
+
+| family | status |
+|---|---|
+| block placement state (`facing` from the player's look) | `not-a-gap` — upstream places the registered default `facing=north` (no `getStateForPlacement` override in `ElevatorBlockBase`/`ElevatorBlock`; `HorizontalDirectionalBlock` has no base placement rule). The port matches; not implemented as a deviation. |
+| camouflage / mobSpawn / the options widget set | `blocked(...)` unchanged (slice 21 verdicts; not re-gated beyond the standing rows) |
+| everything slices 3-21 | `tested` — unchanged 0.2.16 bytes; the last hosted full green is run 50399385886. |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **The options widget set** — `blocked(widget set: menu_button needs a mod block entity; BE-backed blocks lose collision at 7ec3f5b)`; the chest-menu encoding stands.
+4. **Reset-camo widget** stays inert while camouflage is blocked.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a shape override
+lands: slice-8 camo assertion (stand parsed on stone-camo'd elevator, ride + sound,
+screenshot agrees with BE readout, `SELFTEST=camo` FAIL). If a census route lands:
+mobSpawn ON/OFF exact `mob_spawned` counts in a dark Overworld rig. If neither, the
+widget-set route is re-checked (a mod-menu surface for a BE-less block) before any other
+evidence-only re-proof.
+
+Visual: headless (no e2e leg ran: evidence-only gate slice with no product change, so there is no new in-game behaviour to assert; offscreen is available but no frame would prove anything new and no renderer-dependent claim exists), no frames, no visual claim
+
+CI: backend=none (no CI dispatch: evidence-only gate slice with no product change; the unchanged 0.2.16 bytes carry hosted green run 50399385886 on test/github-actions-elevatorid)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 23 — camo/mobSpawn/widget-set re-gate at 7ec3f5b (0.2.16 kept, 2026-12-19)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 22's
+`## Next slice`: re-gate camouflage and mobSpawn at the pin, and re-check the widget-set
+route when neither lands. Both stand `blocked(...)` at `7ec3f5b`, so **nothing changed**:
+no `src/`/`data/` edit, no version bump, and the delivered package stays **0.2.16,
+192,565 B, sha256 `33310ad6724790fc355c16187a7974f76c2ce3eed12c6f8491434a00aa99ef11`**.
+
+**Pin:** `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (unchanged since slice 7; the brief's campaign pin).
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-topup/gate.log`. Licence MIT exit 0; dispatch-gate
+OURS-on-main Update exit 0; one writer (no elevatorid process or slot lease of another
+session); registry main head **0.2.14**, open PR **#2928** `Update elevatorid 0.2.16`
+(`submit/elevatorid-0.2.15`, mergeable CONFLICTING, not merged); manifest **0.2.16**;
+delivered **192,565 B** sha `33310ad6…` re-measured (261 entries); manifest pin `7ec3f5b`.
+
+- **Camouflage stands:** `blocked(trait:BlockPart no shape override at 7ec3f5b)`.
+  `BlockPart` has 86 `fn` declarations (85 hook methods plus the `#[doc(hidden)]
+  block_subscribed`); the shape/collision-named ones are only `update_shape` (a state
+  choice returning `Option<BlockState>`), `rail_valid_shape` and
+  `item_after_vertical_collision`; `BlockProperties` (`content_declarations.rs:11-45`)
+  has no shape/collision field; `block_render_visibility`'s own doc says "light,
+  collision and the server are untouched". Slice 8's measured template findings
+  (spawner-template elevators are collisionless, explicit shapes do not restore it,
+  barrel refused on `facing`) are at this same pin and stand.
+- **mobSpawn stands:** `blocked(no deterministic spawn census route at this pin)`.
+  `mob_spawned` only listens; `mob_spawn_placement_check`/`mob_spawn_position_check`
+  only answer an attempt the game already makes; `LevelRef::spawn_mob`/`spawn_entity`
+  bypass placement (direct spawns). Natural rolls are stochastic, the End scene has no
+  natural attempts, summon bypasses the rule.
+- **Widget set re-checked:** `blocked(widget set: menu_button needs a mod block entity;
+  mod-menu screen hooks BE-gated; BE-backed content blocks lose collision at
+  7ec3f5b [slice 8])` stands. `mod_menu_at` reads
+  `block_entities.mod_container(state)` (`shared.rs:3252-3256`); `mod_menu_button`
+  needs `BlockEntity::Mod` at the menu pos (`:3387-3406`); opening a mod menu takes a
+  `BlockEntityRef` (`PlayerRef::open_menu`, `mod_api_generated_host.rs:5120`); and a
+  blockless menu gets only the layout hook (`book_screen/open.rs:79-100`), not the
+  block-gated `screen`/`screen_draw`/`screen_click` ones.
+
+### Coverage (delta from slice 22)
+
+| family | status |
+|---|---|
+| camouflage | `blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-derived from the pin surface, unchanged |
+| mobSpawn | `blocked(no deterministic spawn census route at this pin)` — unchanged |
+| the options widget set | `blocked(widget set: menu_button needs a mod block entity; mod-menu screen hooks BE-gated)` — the BE-less route re-checked, unchanged |
+| everything slices 3-21 | `tested` — unchanged 0.2.16 bytes; the last hosted full green is run 50399385886 |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **The options widget set** — `blocked(menu_button needs a mod block entity; BE-backed blocks lose collision)`; the chest-menu encoding stands.
+4. **Reset-camo widget** stays inert while camouflage is blocked.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Re-gate camo + mobSpawn at the next pin.** Gap line: above, gaps 1-2. If a shape override
+lands: slice-8 camo assertion (stand parsed on stone-camo'd elevator, ride + sound, screenshot
+agrees with BE readout, `SELFTEST=camo` FAIL). If a census route lands: mobSpawn ON/OFF exact
+`mob_spawned` counts in a dark Overworld rig. If neither, the widget-set route is re-checked
+again (a mod-menu surface for a BE-less block) before any other evidence-only re-proof.
+
+Visual: headless (no e2e leg ran: evidence-only gate slice with no product change, so there is no new in-game behaviour to assert; offscreen is available but no frame would prove anything new and no renderer-dependent claim exists), no frames, no visual claim
+
+CI: backend=none (no CI dispatch: evidence-only gate slice with no product change; the unchanged 0.2.16 bytes carry hosted green run 50399385886 on test/github-actions-elevatorid)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 24 — top-up re-gate re-dispatched at the unchanged pin (0.2.16 kept, 2026-12-19)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. The top-up brief
+(`var/migration/brief-slice-elevatorid-topup.md`, re-issued 05:27 local) repeats slice 23's
+task: re-gate camouflage, mobSpawn and the widget-set route. The campaign pin has not moved
+since slice 7 (`7ec3f5b46c…` + mixins `e59da909…`), so no pin surface can have changed;
+this slice re-measured the state instead of repeating the full derivation. **Nothing
+changed:** no `src/`/`data/`/`assets/` edit, no version bump; the delivered package stays
+**0.2.16, 192,565 B, sha256
+`33310ad6724790fc355c16187a7974f76c2ce3eed12c6f8491434a00aa99ef11`**.
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-topup/gate-redispatch.log` (the full slice-23
+derivation is `gate.log` in the same directory). `licence-gate.py` exit 0;
+`dispatch-gate.py` exit 0 (OURS on main: an Update). One writer: no elevatorid process or
+slot lease of another session. Registry main head **0.2.14**; open PR **#2928**
+`Update elevatorid 0.2.16` (`mergedAt` null, mergeable UNKNOWN this check); manifest
+**0.2.16** at pin `7ec3f5b…`; delivered **192,565 B** sha `33310ad6…` (261 entries).
+
+- **Camouflage stands `blocked(trait:BlockPart no shape override at 7ec3f5b)`.** Independent
+  re-extraction: `trait BlockPart` has **85** hook methods (plus `#[doc(hidden)]
+  block_subscribed`); shape/collision-named only `update_shape` (a state choice),
+  `item_after_vertical_collision`, `rail_valid_shape`; `BlockProperties`
+  (`content_declarations.rs:11-45`) has no shape/collision field;
+  `block_render_visibility`'s doc says "light, collision and the server are untouched".
+- **mobSpawn stands `blocked(no deterministic spawn census route at this pin)`.**
+  `mob_spawned` listens; `mob_spawn_placement_check`/`mob_spawn_position_check` only
+  answer an attempt the game already makes; `LevelRef::spawn_mob`/`spawn_entity` are
+  direct spawns that bypass placement.
+- **Widget set stands `blocked(menu_button needs a mod block entity; mod-menu screen
+  hooks BE-gated; BE-backed content blocks lose collision at 7ec3f5b)`.** `mod_menu_at`
+  reads the block's mod container (`native_hooks/shared.rs:3252`); `mod_menu_button`
+  needs `BlockEntity::Mod` at the menu pos (`:3389`); `PlayerRef::open_menu` takes a
+  `BlockEntityRef` (`mod_api_generated_host.rs:5120`); a blockless menu gets only the
+  layout hook (`book_screen/open.rs:79`), not the block-gated screen hooks.
+
+### Coverage (delta from slice 23)
+
+| family | status |
+|---|---|
+| camouflage | `blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-measured, unchanged |
+| mobSpawn | `blocked(no deterministic spawn census route at this pin)` — unchanged |
+| options widget set | `blocked(...)` above — unchanged |
+| everything slices 3-23 | unchanged: the delivered 0.2.16 bytes carry hosted green run 50399385886 |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **The options widget set** — `blocked(...)` above; the chest-menu encoding stands.
+4. **Reset-camo widget** stays inert while camouflage is blocked.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**No further re-gate at this pin.** Gap line: above, gaps 1-2. The three remaining
+families are blocked on surfaces that do not exist at `7ec3f5b`, so repeating this brief
+cannot change the answer; the next action is pin-driven (a campaign repin, whose repin
+audit re-checks these surfaces) or an owner ruling. When a pin advances: if a shape
+override lands, the slice-8 camo assertion (stand parsed on stone-camo'd elevator, ride +
+sound, screenshot agrees with BE readout, `SELFTEST=camo` FAIL); if a census route lands,
+mobSpawn ON/OFF exact `mob_spawned` counts in a dark Overworld rig.
+
+Visual: headless (no e2e leg ran: evidence-only gate slice with no product change, so there is no new in-game behaviour to assert; offscreen would prove nothing new because no renderer-dependent claim exists), no frames, no visual claim
+
+CI: backend=none (no CI dispatch: evidence-only gate slice with no product change; the unchanged 0.2.16 bytes carry hosted green run 50399385886 on test/github-actions-elevatorid)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 25 — top-up re-gate at the unchanged pin (0.2.16 kept, 2026-12-21)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. The top-up brief
+(`var/migration/brief-slice-elevatorid-topup.md`) repeats the re-gate of camouflage, mobSpawn and the
+widget-set route. The campaign pin has not moved since slice 7
+(`7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`),
+so no pin surface can have changed; the state was re-measured, not re-derived from memory.
+**Nothing changed:** no `src/`/`data/`/`assets/` edit, no version bump; the delivered package stays
+**0.2.16, 192,565 B, sha256
+`33310ad6724790fc355c16187a7974f76c2ce3eed12c6f8491434a00aa99ef11`** (261 entries).
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-topup/gate-2026-12-21.log`. `licence-gate.py` exit 0 (MIT);
+`dispatch-gate.py` exit 0 (OURS on main: an Update). One writer: no elevatorid process or slot lease
+of another session. Registry main head **0.2.16** (PR #2928 `Update elevatorid 0.2.16` merged
+2026-12-19T17:49Z; no open elevatorid PR), so the delivered package is the registry head and no next
+version is chosen (no product change). Manifest **0.2.16** at pin `7ec3f5b…`; delivered
+**192,565 B** sha `33310ad6…` re-measured (261 entries).
+
+- **Camouflage stands `blocked(trait:BlockPart no shape override at 7ec3f5b)`.** Independent
+  re-extraction from the generated SDK trait (`mod_api_generated.rs:9500-10517`): **86** `fn`
+  declarations (85 hook methods + `#[doc(hidden)] block_subscribed`); shape/collision-named only
+  `update_shape` (a state choice returning `Option<BlockState>`), `item_after_vertical_collision`,
+  `rail_valid_shape`. `BlockProperties` (`content_declarations.rs:11-45`) has no shape/collision
+  field; `block_render_visibility`'s doc says "light, collision and the server are untouched". The
+  block declaration's `shapes`/`collision_shapes` exist (`content_declarations.rs:207-216`) but
+  slice 8 measured at this same pin that explicit full-cube shapes do not restore collision for a
+  BE-backed (spawner-template) block and that the barrel template is refused on `facing`.
+- **mobSpawn stands `blocked(no deterministic spawn census route at this pin)`.** `mob_spawned`
+  listens; `mob_spawn_placement_check`/`mob_spawn_position_check`/`potential_spawns` only answer an
+  attempt the game already makes; `LevelRef::spawn_mob`/`spawn_entity` are direct spawns that bypass
+  placement. No on-demand natural spawn attempt at a chosen cell exists.
+- **Widget set stands `blocked(menu_button needs a mod block entity; mod-menu screen hooks
+  BE-gated; BE-backed content blocks lose collision at 7ec3f5b)`.** `mod_menu_at` reads the
+  block's mod container (`native_hooks/shared.rs:3252-3256`); `mod_menu_button` returns early with
+  no mod menu at the pos (`:3389-3396`); `PlayerRef::open_menu` takes a `BlockEntityRef`
+  (`mod_api_generated_host.rs:5120`); a blockless menu gets only the layout hook
+  (`book_screen/open.rs:48-54,89-99`).
+- Harness pre-check (owner screenshot ruling): `tools/e2e.sh` already launches `--offscreen` and
+  captures `ctl screenshot "$SHOTDIR/…"` in its default leg (`:683,:693,:756,:777,:834`); no edit
+  was needed and no in-game leg ran.
+
+### Coverage (delta from slice 24)
+
+| family | status |
+|---|---|
+| camouflage | `blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-measured, unchanged |
+| mobSpawn | `blocked(no deterministic spawn census route at this pin)` — unchanged |
+| options widget set | `blocked(...)` above — unchanged |
+| everything slices 3-24 | unchanged: the delivered 0.2.16 bytes carry hosted green run 50399385886 |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **The options widget set** — `blocked(...)` above; the chest-menu encoding stands.
+4. **Reset-camo widget** stays inert while camouflage is blocked.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**No further re-gate at this pin.** Gap line: above, gaps 1-2. The next action is pin-driven (a
+campaign repin whose audit re-checks these surfaces) or an owner ruling. When a pin advances: if a
+shape override lands, the slice-8 camo assertion (stand parsed on stone-camo'd elevator, ride +
+sound, screenshot agrees with BE readout, `SELFTEST=camo` FAIL); if a census route lands, mobSpawn
+ON/OFF exact `mob_spawned` counts in a dark Overworld rig.
+
+Visual: headless (no e2e leg ran: evidence-only blocked re-gate with no product change at the unchanged pin, so there is no new in-game behaviour to assert and no frame would prove anything new), no frames, no visual claim
+
+CI: backend=none (no CI dispatch: evidence-only blocked re-gate with no product change; the unchanged 0.2.16 bytes carry hosted green run 50399385886 on test/github-actions-elevatorid)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 26 — top-up re-gate re-dispatched at the unchanged pin (0.2.16 kept, 2026-12-21)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. The top-up brief
+(`var/migration/brief-slice-elevatorid-topup.md`) repeats the re-gate of camouflage, mobSpawn and the
+widget-set route. The campaign pin has not moved since slice 7
+(`7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`; the
+pin checkout's `HEAD` was re-read this run and is that commit, clean), so no pin surface can have
+changed; the state was re-measured this run, not repeated from memory. **Nothing changed:** no
+`src/`/`data/`/`assets/` edit, no version bump; the delivered package stays **0.2.16, 192,565 B,
+sha256 `33310ad6724790fc355c16187a7974f76c2ce3eed12c6f8491434a00aa99ef11`** (261 entries).
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-topup/gate-2026-12-21-redispatch.log`. `licence-gate.py`
+exit 0 (MIT); `dispatch-gate.py` exit 0 (OURS on main: an Update). One writer: no elevatorid
+process or slot lease of another session. Registry main head **0.2.16** (the entry's newest record;
+no open elevatorid PR), so the delivered package is the registry head and no next version is chosen
+(no product change). Manifest **0.2.16** at pin `7ec3f5b…`; delivered **192,565 B** sha
+`33310ad6…` re-measured (261 entries); the carried jar census is 204 files (26 class, 120 json,
+1 ogg, 19 png, 1 toml).
+
+- **Camouflage stands `blocked(trait:BlockPart no shape override at 7ec3f5b)`.** Independent
+  re-extraction from the generated SDK trait (`mod_api_generated.rs:9500-10517`): **86** `fn`
+  declarations (85 hook methods + `#[doc(hidden)] block_subscribed`); shape/collision-named only
+  `update_shape` (a state choice returning `Option<BlockState>`), `item_after_vertical_collision`,
+  `rail_valid_shape`. `BlockProperties` (`content_declarations.rs`) carries no shape/collision
+  field; `block_render_visibility`'s own doc says "light, collision and the server are untouched".
+  Slice 8's measured template findings (spawner-template elevators are collisionless, explicit
+  full-cube shapes do not restore it, barrel refused on `facing`) are at this same pin and stand.
+- **mobSpawn stands `blocked(no deterministic spawn census route at this pin)`.** `mob_spawned`
+  listens; `mob_spawn_placement_check`/`mob_spawn_position_check`/`potential_spawns` only answer an
+  attempt the game already makes; `LevelRef::spawn_mob`/`spawn_entity` are direct spawns that bypass
+  placement. No on-demand natural spawn attempt at a chosen cell exists.
+- **Widget set stands `blocked(menu_button needs a mod block entity; mod-menu screen hooks
+  BE-gated; BE-backed content blocks lose collision at 7ec3f5b)`.** `mod_menu_at` reads the
+  block's mod container (`native_hooks/shared.rs:3252-3256`); `mod_menu_button` returns early when
+  no mod menu is at the pos (`:3389-3396`); `PlayerRef::open_menu` takes a `BlockEntityRef`
+  (`mod_api_generated_host.rs:5120`); `BlockPart` itself has no screen/menu hooks.
+- Harness pre-check (owner screenshot ruling): `tools/e2e.sh` already launches `--offscreen`
+  (`:166`) and captures `ctl screenshot "$SHOTDIR/…"` in its default leg (`:683`, `:693`, `:756`,
+  `:777`, `:834`; `SHOTDIR` at `:657`); `bash -n` clean. No edit was needed and no in-game leg ran.
+
+### Coverage (delta from slice 25)
+
+| family | status |
+|---|---|
+| camouflage | `blocked(trait:BlockPart no shape override at 7ec3f5b)` — re-measured, unchanged |
+| mobSpawn | `blocked(no deterministic spawn census route at this pin)` — unchanged |
+| options widget set | `blocked(...)` above — unchanged |
+| everything slices 3-25 | unchanged: the delivered 0.2.16 bytes carry hosted green run 50399385886 |
+
+### Gaps left after this slice
+
+1. **Camouflage** — `blocked(trait:BlockPart no shape override at 7ec3f5b)`; next pin.
+2. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`; next pin.
+3. **The options widget set** — `blocked(...)` above; the chest-menu encoding stands.
+4. **Reset-camo widget** stays inert while camouflage is blocked.
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**No further re-gate at this pin.** Gap line: above, gaps 1-2. The next action is pin-driven (a
+campaign repin whose audit re-checks these surfaces) or an owner ruling. When a pin advances: if a
+shape override lands, the slice-8 camo assertion runs (stand parsed on a stone-camo'd elevator;
+jump-ride and parse the target y plus `ctl status` `.heard["elevatorid:teleport"]` +1; `ctl screenshot`
+agrees with the `ctl block`/BE readout; `SELFTEST=camo` FAILs `EXIT:1`); if a census route lands,
+assert mobSpawn ON/OFF exact `mob_spawned` counts in a dark Overworld rig. This slice's full report:
+`var/migration/slice-elevatorid-topup.md`.
+
+Visual: headless (no e2e leg ran: evidence-only blocked re-gate with no product change at the unchanged pin, so there is no new in-game behaviour to assert and no frame would prove anything new), no frames, no visual claim
+
+CI: backend=none (no CI dispatch: evidence-only blocked re-gate with no product change; the unchanged 0.2.16 bytes carry hosted green run 50399385886 on test/github-actions-elevatorid)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 27 — camouflage collision/outline from the block entity (0.2.17, 2026-12-23)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. The first slice of the
+`c666da0` repin wave for this port: it takes the unblock `Block.shapes_from_block_entity` +
+`BlockEntityRef::set_shapes` + `BlockEntityShapes` (up to 64 boxes a list, checked, saved and sent
+with the block entity) that `var/migration/repin-execution-c666da0-unblocks.md` lists for
+elevatorid as **clear for BE-backed camouflage collision/outline**, with the widget/menu rows
+re-gated.
+
+**Pin:** Horizon `c666da0ce8ba97d5542e9d321d40f9df10455e29` + horizon-mixins
+`4b21053b491513f3991272cca1898e39889de06c`, launcher 0.2.114, game 26.3 (26.4 deferred). The port
+was re-cut with `ports/tools/repin-port.sh elevatorid --apply` (manifest `[native]` pins, `.horizon/sdk`
+staged from `ports/_shared/sdk/c666da0/`, the two retired-pin download caches dropped), and
+`tools/e2e.sh`'s CTL default was re-pointed at `ports/_shared/bin/horizon-c666da0/horizon-ctl`.
+
+### Gate FIRST (measured, logged before any edit)
+
+`licence-gate.py elevatorid` exit 0 (MIT); `dispatch-gate.py elevatorid` exit 0 (OURS on main: an
+Update, never an Add). One writer: no other elevatorid session or lease. Registry main head
+**0.2.16** (`gh api .../mods/elevatorid.toml`, newest record), no open elevatorid PR, so the next
+version is **0.2.17**. Manifest at the gate **0.2.16**; delivered package **192,565 B** sha256
+`33310ad6…9ef11`.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/camo.rs` (new) | the pure rules: `decide(adoptable)` (adopt else menu), `adoptable(block_id, collision_empty, visual_empty)`, `boxes_text`, `shape_line`; 5 tests |
+| `src/support.rs` | `elevator_click`: adopt the held block item's placement state (`LevelRef::state_for_placement`) and publish it (`BlockEntityRef::set_shapes`), else open the menu; `on_elevator_load`: re-publish the saved state on load; `describe_shape`: `/elevatorid shape <pos>`; the shape readout names the saved camo |
+| `src/lib.rs` | the elevator block entity type (it owns the 16 blocks) with the `ElevatorCamo` part; `/elevatorid shape <pos:block_pos>` |
+| `data/elevatorid/horizon/block/*.json` (16) | `"shapes_from_block_entity": true` |
+| `horizon-mod.toml`, `Cargo.toml` | 0.2.17 |
+| `tools/e2e.sh` | the camo shape phase (+ `SELFTEST=shape`); CTL at the c666da0 shared pair; the velocity leg's sneak trigger `x >= -0.35` → `x >= -0.10` (see the attempt record: a latency flake, no assertion weakened) |
+| `README.md` | 57 tests, the camo collision/outline paragraph |
+
+### TDD (red first, hosted)
+
+RED run **51345289533** (`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`):
+fmt `EXIT:0`; unit **52 passed / 6 failed** — exactly the six camo tests, each panicking on
+`todo!()` (`src/camo.rs:26,34,41,48`); e2e skipped by the `needs: ladder` gate; `EXIT:101`.
+
+### In game (primary hosted run 51431651967)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`, `workflow_dispatch`,
+`selftest_name=shape`; ladder fmt/clippy `EXIT:0`, **57 tests**; package built twice
+`BUILD_CMP=identical`; `check` `EXIT:0`; `fits` `EXIT:0` (`c666da0  made for`); default e2e
+**PASS + `EXIT:0`**; `SELFTEST=shape` inverted leg **FAIL + `EXIT:1`**; `SHOT_GATE=PASS`, 5 frames.
+
+The parsed lines (mirrored run dir `../_shared/evidence/github-actions-probes/elevatorid/run-51431651967/`; 51426332673 was the first green run of the same behaviour, before a README-only test-count edit, so the delivered package is rebuilt from 51431651967):
+
+```
+camo'd elevator: elevatorid shape 40 64 0 = collision [[0,0,0,1,0.5,1]] outline [[0,0,0,1,0.5,1]] outline_count 1 camo minecraft:stone_slab[type=bottom,waterlogged=false]
+plain elevator: elevatorid shape 44 64 0 = collision [[0,0,0,1,1,1]] outline [[0,0,0,1,1,1]] outline_count 1 camo none
+camo'd top: feet=64.5 (expected 64.5)          plain top: feet=65.0 (expected 65)
+walked toward the slab: x=40.65172886063426 feet=64.5
+walked toward the cube: x=43.69999998807907 feet=64.0
+post-relaunch camo'd elevator: elevatorid shape 40 64 0 = collision [[0,0,0,1,0.5,1]] outline [[0,0,0,1,0.5,1]] outline_count 1 camo minecraft:stone_slab[type=bottom,waterlogged=false]
+post-relaunch feet on the camo'd elevator: 64.5 (expected 64.5)
+FAIL: SELFTEST=shape: expected collision [[0,0,0,1,1,1]] on the camo'd elevator, observed: elevatorid shape 40 64 0 = collision [[0,0,0,1,0.5,1]] outline [[0,0,0,1,0.5,1]] outline_count 1 camo minecraft:stone_slab[type=bottom,waterlogged=false] (selftest: must fail)
+```
+
+### Honest attempt record (all in the evidence tree; assertions untouched except where named)
+
+- **51348547055** fmt diff on the new lines (rustfmt) `EXIT:1`.
+- **51349477858** velocity leg: the sneak trigger landed at x=-0.332, block -1, on the slower Sengi
+  runner (deterministic there) so the ride never fired. Fixed by triggering at `x >= -0.10`
+  (three ctl calls before the sneak advance the player ~0.1-0.25); the leg's exact assertions are
+  unchanged.
+- **51352876478** the camo phase's `ctl select minecraft:stone_slab` failed (a give can land
+  outside the hotbar). Fixed with `item replace entity @s hotbar.0` + `select 1`.
+- **The camouflage-REMOVE leg** (upstream's sneak click / GUI `RemoveCamoPacket`) was attempted
+  in nine runs (51363900392, 51370944737, 51377628556, 51383106672, 51386220124, 51392764115,
+  51400978466, 51405396258, 51408431845) and never reached the part: the sneak click's aim misses
+  the shrunk slab outline (sneaking lowers the eye), the interact itself failed once, and a menu
+  click on the reset slot did not reach `menu_clicked` (the diagnostic marker was never written).
+  **The remove is therefore not ported this slice** (see the coverage row); the camo can be
+  replaced by adopting another block, or removed by breaking and replacing the elevator.
+- **51412119247** fmt: a missing trailing comma after a match arm `EXIT:1`.
+- **51417262360** green default leg, but it was the push-triggered twin (`event=push`), so its
+  inverted leg ran the generic `SELFTEST=1`; 51426332673 is the dispatched run carrying the
+  `shape` inversion.
+
+### Coverage (delta from slice 26)
+
+| family | status |
+|---|---|
+| camo adopt (block item click, item not consumed) | `tested` — 40 64 0 reads `camo minecraft:stone_slab[type=bottom,waterlogged=false]` |
+| BE-published outline and collision | `tested` — camo `[[0,0,0,1,0.5,1]]`/`outline_count 1`, plain `[[0,0,0,1,1,1]]` |
+| standing on the camo | `tested` — feet 64.5 (slab top) vs 65 (cube top) |
+| walking / step | `tested` — steps onto the slab (x=40.65, feet 64.5), blocked by the cube (x=43.7, feet 64) |
+| save/reload | `tested` — the same readout and feet after a relaunch of the world |
+| the counterfactual | `tested` — `SELFTEST=shape` FAIL + `EXIT:1` on the final bytes |
+| camo appearance (drawing the camo block, tinted particles) | `not ported` — no foreign-block appearance API at this pin (`repin-execution-c666da0-unblocks.md`: mekanismcovers appearance rows stay blocked) |
+| camo light/signal delegation | `not ported` — outside this slice's family |
+| camo remove (sneak click / reset button) | `not ported` — no harness click reached the part (attempt record above) |
+| the options widget set | `re-gated` — the block entity now exists and owns the blocks, but the menu is still the chest encoding opened by `host.open_menu`, so `menu_button_click`/`menu_button_valid` are not dispatched to it; `PlayerRef::open_menu(BlockEntityRef)` is now available as the next route. The chest encoding stands |
+| everything slices 3-26 | `tested` — the primary run's full PASS line |
+
+### Gaps left after this slice
+
+1. **Camo appearance** — `not ported`; no foreign-block appearance API.
+2. **Camo removal** in place — `not ported`; break and re-place.
+3. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`.
+4. **The options widget set** — `re-gated` (chest-menu encoding; mod-menu route now possible).
+5. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**The mod-menu widget set.** Gap line: above, gap 4. With the elevator's block entity in place,
+`PlayerRef::open_menu(BlockEntityRef)` opens a *mod* menu, so `menu_button_click`/`menu_button_valid`
+and the BE-gated `screen`/`screen_draw`/`screen_click` hooks could replace the chest encoding.
+Concrete in-game assertion: open the elevator's options through the block entity, read `ctl ui`,
+and prove a button click arrives as `menu_button_click` (a parsed counter in the reply) with the
+titled screen; `SELFTEST=widget` expects the chest encoding and must FAIL naming the observed
+screen.
+
+Visual: screenshots read-open 5 frame(s), sha256 0e1f21a3…(arrow-true), 4acc51f3…(arrow-false), 3ff5efae…(gui-open), 2057a72d…(gui-arrow-gone), ae7bc34b…(gui-arrow-back), verdict recorded (all five agree with the parsed assertions), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); first tried sengi -> failed: fmt diff (run 51348547055) and the velocity-leg trigger miss (run 51349477858); fallback github
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+---
+
+## Slice 28 — the options widget set through the block entity's mod menu (0.2.19, 2026-12-25)
+
+**Class/tier:** content / **logic** (unchanged). Licence MIT, rank 0. Takes slice 27's
+`## Next slice`: with the elevator's block entity in place, `PlayerRef::open_menu(BlockEntityRef)`
+opens the block entity's own mod menu, so the options screen is now the block entity's
+`elevatorid:options` container menu and its widget presses arrive as `menu_button_click`, replacing
+the retired chest encoding. This is also the first slice at the adopted **ee172b7** pin (game
+26.4.1).
+
+**Pin:** Horizon `ee172b7b26ebc080a62d0914363e5e3c4de68c84` + horizon-mixins
+`4b21053b491513f3991272cca1898e39889de06c`, launcher 0.2.123, game 26.4.1. The port was re-cut with
+`ports/tools/repin-port.sh elevatorid --bump patch --apply`: manifest `game = "26.4.1"`,
+`horizon = ee172b7…`, version 0.2.18 → **0.2.19** (registry main head 0.2.17, no open elevatorid PR;
+both 0.2.18 and 0.2.19 were unused), `.horizon/sdk/` staged from `ports/_shared/sdk/ee172b7/`.
+`tools/e2e.sh` CTL/RES re-pointed at `ports/_shared/bin/horizon-ee172b7/horizon-ctl` and game 26.4.1.
+
+### Gate FIRST (measured, logged before any edit)
+
+Log: `../_shared/evidence/elevatorid-widgets/gate.log`. `licence-gate.py elevatorid` exit 0 (MIT);
+`dispatch-gate.py elevatorid` exit 0 (OURS on main: an Update). Registry main head **0.2.17**, no
+open elevatorid PR. Manifest at the gate was 0.2.18 at `c666da0`; delivered package 0.2.17
+**200,220 B** sha256 `af5076a690094f4d7155c43ab35a1d62c63e520e0babf4f845242a28467af427`.
+Upstream re-read: `ElevatorScreen.java:36-103` (directional checkbox at (8,25), hide-arrow checkbox
+(8,50) visible iff directional, facing buttons visible iff directional and active iff
+`facing != button.direction`, reset-camo button (8,75) active iff held state; `imageWidth=200`,
+`imageHeight=100`; `containerTick` repeats the visibility rules).
+
+At `ee172b7` the browser submitted `surface.json` delta: `type:ScreenSlot` was **removed**
+(`Screen.slots` is now `Vec<Option<[f32;2]>>`; `screen_slot_refusal` replaces it),
+`ModContainer` lost `facing` (now `block_container_facing`), and the 60-file wire payload changed.
+The source uses fixed for compile: `ScreenSlot` import gone, `options_screen` builds `[f32;2]`
+slots, `ModContainer` literal without `facing`. Harness pre-check: `tools/e2e.sh` already launches
+`--offscreen` and captures `ctl screenshot "$SHOTDIR/…"` in the default leg; a sixth frame
+(`gui-widgets.png`) was added in the same default leg.
+
+### What changed
+
+| file | change |
+|---|---|
+| `src/widgets.rs` (new) | the pure widget set: `WIDGETS = 8`, the 4×2 grid (`ORIGIN [8,170]`, `CELL [40,18]`, `STRIDE [42,20]`), `button_at` (half-open rectangles), `valid_button` (ids 1..=8), `label`/`press_label` ("Press button/click"), `counter_line`; 6 tests |
+| `src/support.rs` | the mod menu: `open_elevator_menu` opens the block entity via `PlayerRef::open_menu`; `on_player_container_open`/`on_player_container_close` bind the open `elevatorid:options` menu and seed its 18 indicator items into the block entity's own item slots in one `host.transaction` (`BlockEntityRef::set_item_slot`), saving the global switches beside the camo state; `seed_loaded_menu_items` re-seeds on load; `on_container_click` serves the item row over `ContainerClickEvent` (menu slot index `event.slot` 0..17; inventory clicks ignored) and redraws into the block entity; `elevator_screen` (18 slots at `[8,18]`/`[8,36]`, width 176, height 210, inventory at y 84), `draw_options_screen` (the eight `widget_button`s with `Press b/c`), `click_options_screen` (button id from `button_at`), `/elevatorid widget <pos>` readout, `options_container` without `facing`; new `mod_api` imports (`ContainerClickEvent`, `PlayerContainerOpenEvent`, `PlayerContainerCloseEvent`, `HostTransaction`) |
+| `src/lib.rs` | registers the block entity's `ElevatorCamo` part with `menu_button_valid`/`menu_button` and the options menu's `ElevatorMenu` (`MenuPart::menu_button_click`) on `elevatorid:options`; `ElevatorClick` carries `SwitchLocks`; the `Hooks` methods `container_click`, `player_container_open`, `player_container_close`; `registrar.block_container_keeps_contents(&block)` for all 16 blocks so a broken elevator does not scatter its indicator items |
+| `tools/e2e.sh` | the widget-set phase: opens the block entity's mod menu, parses `ctl screen` title `White Elevator`, `ctl ui` labels `Press 0/0 → 1/1 → 2/2 → 3/3`, the Hide Arrow widget flips `show_arrow=false`/`true`, the Press button increments and `elevatorid widget 10 66 -6 = button 3 click 3`; `gui-widgets.png` captured after the presses; null-safe `jq` for `ctl ui` labels; CTL/RES re-pointed at ee172b7 / 26.4.1; PASS line extended |
+| `Cargo.toml`, `horizon-mod.toml` | 0.2.19 at `ee172b7…`/`4b21053b…`, game 26.4.1 |
+| `README.md` | 63 tests, the mod-menu paragraph |
+
+`src/runtime.rs` is untouched (`ee6aa4ed…3025`); the 16 blocks' data and the carried assets are
+unchanged.
+
+### TDD: red first, hosted
+
+- **RED 51451866712** (c666da0, GitHub `ubuntu-24.04`): fmt `EXIT:0`; unit **57 passed / 6 failed**,
+  exactly the six `widgets::tests::*` tests panicking on `not yet implemented` (`src/widgets.rs`);
+  e2e skipped by `needs: ladder`, `EXIT:101`.
+- No new tests were needed for the glue: the in-game phase is its assertion, and the first green
+  ladder at ee172b7 was **63 tests** (it stayed 63 throughout).
+
+### In game (hosted green run **51710838278**, GitHub `ubuntu-24.04`)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04` (availability-aware route);
+`workflow_dispatch`, `selftest_name=widget`, branch `test/github-actions-elevatorid` @
+`1fcd392deaab` (prepared with `GHSLICE_PREPARE_SKIP_CI=1`). Ladder: fmt `EXIT:0`, unit **63 passed
+/ 0 failed** `EXIT:0`, clippy `EXIT:0` (0 warnings); package built twice byte-identical
+(`BUILD_CMP=identical`), **208,814 B**, sha256
+`4552fded6713172ee2a2843b2298dec0b10039be7659f5c9534a54ab5c9f0435`; `check` `EXIT:0`
+(`elevatorid 0.2.19 (native-mod, format native-1/ee172b7b26ebc080a62d0914363e5e3c4de68c84/4b21053b491513f3991272cca1898e39889de06c, for 26.4.1)`); `fits`
+`EXIT:0`; default e2e **PASS + `EXIT:0`**; inverted `SELFTEST=widget` **FAIL + `EXIT:1`**:
+`FAIL: SELFTEST=widget: expected the chest encoding's title 'Elevator Options', observed screen 'container' title 'White Elevator' (selftest: must fail)`;
+control leg (`unmodified game`) `PASS: differential on an unmodified game stayed at 64`;
+`SHOT_GATE=PASS`, **6 frames** (verdict `../_shared/evidence/elevatorid/shots-verdict-51710838278.txt`;
+PNGs deleted).
+
+Parsed lines of the widget phase (`e2e-human.log`):
+
+```
+== widget set: the block entity's mod menu, a press arrives as menu_button_click ==
+  screen: {... "buttons":[Directional,Hide Arrow,North,East,South,West,Reset Camo,"Press 0/0"], "slots":[... 300 compass, 301 arrow, 302 red_dye, 303 barrier, 304 green_dye, 305 blue_dye, 306 barrier, 307 stick, 308 iron_nugget, 309 lime_dye, 310 ender_pearl, 311 spyglass, 312 beacon, 313 clock, 314 spyglass ...], "title":[{"text":"White Elevator"}]}
+  menu screen: screen=container title='White Elevator'
+  menu slots[0..7]: minecraft:compass minecraft:arrow minecraft:red_dye minecraft:barrier minecraft:green_dye minecraft:blue_dye minecraft:barrier minecraft:stick
+  press widget before: Press 0/0
+  after the Hide Arrow widget: elevatorid:elevator_white[directional=true,facing=east,show_arrow=false]
+  press widget after one press: Press 1/1
+  press widget after two presses: Press 2/2
+  press widget after the press button: Press 3/3
+  server counters: elevatorid widget 10 66 -6 = button 3 click 3
+```
+
+The widget presses are delivered by the whole chain the brief asked for: the block's
+`screen_click` returns the button id from the pointer position, the server's `menu_button_valid`
+accepts ids 1..=8, `menu_button` counts slot 0, the menu's `MenuPart::menu_button_click` counts
+slot 1 and applies the choice (slot 0 → `Directional`, slot 1 → `Hide Arrow`, …), and the client
+redraws `Press b/c` from the block entity's data slots. The Hide Arrow widget toggles
+`show_arrow` through the block entity and the arrow overlay phases still prove it in the same leg.
+
+### Attempts (honest record; every run in the tree)
+
+The slice spent 24 hosted dispatches on ee172b7 before the green; all assertions were kept and
+only glue/harness bugs fixed: **51608034352** fmt diff; **51611398148** clippy unused imports
+(`DrawContext`/`MenuPart`; unit 63 passed, `EXIT:101`); **51612788580 / 51616726572** menu opened
+with empty slots (container items were never seeded); **51652866307** Sengi route queued-stalled
+(904 s), cancelled and re-dispatched on GitHub; **51655775401** fmt diff; **51657062541 /
+51666969654** `nbt.get(&str)` expects `&JavaString` (E0308); **51668001166** `Tag::Compound`
+expects the map (`saved` was a Tag); **51668975232** e2e broke on
+`loot cyan: expected elevatorid:elevator_cyan x1, got 0` — the mod container scattered its
+indicator items when the block broke (`block_container_keeps_contents` was missing; a
+destroyed elevator dropped barriers/beacons); **51670808125 / 51673106087 / 51676432815 /
+51686474033** the GUI flip did not happen: for a block entity's menu the click is heard on
+`container_click` (not `menu_clicked`), and the menu slot numbers are 0-based (`300+` only in
+`ctl`/screen numbering); **51675467945** fmt diff; **51680705544** `menu_closed` needs the host
+argument (removed the hook; `player_container_close` is the binding's close); **51682017348 /
+51683289053** the recipe phase's crafting table aim missed (`no face of block [6, 64, 6] is
+visible from here` — a transient aim flake in the existing craft harness under load, retried);
+**51692653227 / 51697926060 / 51706537962** fmt diffs on diagnostic lines; **51695133748**
+diagnostic feedback did not reach `ctl messages`, switched to an in-crate diagnostic printed by
+`/elevatorid widget`; **51707010982** the diagnostic proved `bound=true`, `click slot=1
+window=19 player=… clicked=Some(…arrow…)` → fixed the index to `event.slot`; **51708742642**
+GUI phases green (`after hide-arrow click: … show_arrow=false`), widget phase failed on
+`jq: error: startswith() requires string inputs` (`ctl ui` slot widgets have a null label);
+null-safe jq → **51710838278 green**.
+
+### Coverage (delta from slice 27)
+
+| family | status |
+|---|---|
+| options menu through the block entity (`PlayerRef::open_menu`) | `tested` — `ctl screen` is `container` titled `White Elevator` (not `Elevator Options`) with the 18 indicator items in slots 300–314 |
+| the 8-widget button grid (Directional, Hide Arrow, North, East, South, West, Reset Camo, Press) | `tested` — `ctl ui` lists the eight buttons; presses arrive as `menu_button`/`menu_button_click` |
+| `menu_button_click` counter | `tested` — parsed `Press 0/0 → 1/1 → 2/2 → 3/3`, saved `/elevatorid widget 10 66 -6 = button 3 click 3` |
+| a widget press acts (Hide Arrow flips `show_arrow`) | `tested` — parsed state `show_arrow=false` then `true`; arrow overlay screenshots agree |
+| `SELFTEST=widget` counterfactual | `tested` — FAIL + `EXIT:1` naming the observed screen `container` title `White Elevator` |
+| the GUI phases (hide-arrow, visibility, facing slots) on the block entity's menu | `tested` — same PASS run (slots 300–306 clicks flip state, slots 1–5 empty when plain) |
+| everything slices 3–27 | `tested` — full PASS line + unmodified-game differential |
+| camouflage appearance / camo removal in place | `not ported` — no foreign-block appearance API; reset-camo widget remains inert while camouflage removal is not ported |
+| mobSpawn | `blocked(no deterministic spawn census route at this pin)` |
+
+### Artifact
+
+`ports/elevatorid/elevatorid.hmod`, **0.2.19**, **208,814 B**, sha256
+`4552fded6713172ee2a2843b2298dec0b10039be7659f5c9534a54ab5c9f0435`, delivered by
+`gh-slice.sh mirror` from `hmod-package-51710838278` (two builds identical). Changelog 0.2.19: the
+options screen is now the block entity's own `elevatorid:options` mod menu with an eight-widget
+button grid, presses counted as `menu_button_click` (`Press b/c` parsed in `ctl ui`), and the
+mod re-cut at `ee172b7` / game 26.4.1.
+
+### Gaps left after this slice
+
+1. **Camouflage appearance** — `not ported`; no foreign-block appearance API.
+2. **Camo removal in place** — `not ported`; break and re-place (the reset-camo widget is inert).
+3. **mobSpawn** — `blocked(no deterministic spawn census route at this pin)`.
+4. **No logger** (no logger in the SDK).
+
+### Next slice
+
+**Reset-camo widget active + camouflage removal through the container click.** Gap line: above,
+gap 2; upstream `ElevatorScreen.java:81-89` sends `RemoveCamoPacket` and
+`resetCamoButton.active = tile.getHeldState() != null`. Now that menu clicks are routed through
+`container_click` reliably, clicking the reset-camo widget (slot 6 / button 7) can clear the saved
+`Camo` NBT and call `BlockEntityRef::set_shapes(None)` (plus the normal cube on reload), with the
+widget's `enabled` shadowed on its label/item. Concrete in-game assertion: adopt a stone slab
+(stand at 64.5, collision `[[0,0,0,1,0.5,1]]`), open the menu, click the Reset Camo widget (its
+`ctl ui` id), then parse `/elevatorid shape` for `camo none` and `collision [[0,0,0,1,1,1]]` with
+feet at 65; `SELFTEST=camoremove` expects the slab retained and must FAIL naming the observed
+shape.
+
+Visual: screenshots read-open 6 frame(s), sha256 a5c5d579…(arrow-true), 952f3ef3…(arrow-false), 46b64202…(gui-open), ec6d5eaa…(gui-arrow-gone), 14981121…(gui-arrow-back), 2da4fd93…(gui-widgets), verdict recorded (all six agree with the parsed assertions: the arrow is drawn on show_arrow=true and absent on false, and the open Mod Menu titled "White Elevator" shows the parsed slots, widget row and Press 3/3), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried (a Sengi-routed dispatch, run 51652866307, was cancelled unstarted after 904 s queued on the stalled pool and re-dispatched on github)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices

@@ -134,6 +134,80 @@ ladder forwarded-first (31 tests, clippy/fmt clean, builds ×2 byte-identical on
 bytes, check/fits EXIT:0; launcher forwarded EXIT:7 logged → pinbuilt override
 `--pin-isolated`). A superseded window's `menu_closed` dropping the live binding was
 the measured root cause of the first no-op clicks (window-checked removal fix).
+
+**Slice 11 (0.2.7, pin `7ec3f5b…`): XP gate lands; mobSpawn blocked-on-proof; camo stands blocked.**
+Gate first (`../_shared/evidence/elevatorid-xpmobspawn/xpmob-gate.log`): camo re-derived —
+surface hash unchanged, `trait:BlockPart` 85 methods, no shape provider ⇒ stands blocked.
+XP: upstream charges `XPPointsAmount` points (default 1) when `useXP` and not creative,
+afford = progress points cover cost OR any level held, else red refusal message
+(`TeleportPacket.java:52-63`). Pin writes are level-wise + progress-wise
+(`set_experience_levels`/`set_experience_points` keep total), so the charge drains
+levels then points (`xp_drain`, vanilla needed curve); toggle is GUI slot 4 (global,
+default off = upstream default). mobSpawn: placement-check force exists but no
+deterministic census route at this pin ⇒ `blocked(proof route)`, not shipped.
+PASS run local (`../_shared/evidence/elevatorid-xpmobspawn/e2e-pass.log`, `PASS` +
+`EXIT:0`): seed level 1 → charged ride level 0 (sound +1, travel complete), empty
+balance refuses (y stays, sound +0, level 0; feedback message not captured in tick
+context — stated), velocity/sound/recipes/loot legs green same run. Hosted run
+49531943918 (`test/github-actions-elevatorid`, template adapted): ladder+e2e green,
+default PASS full line quoted, `SELFTEST=1` FAIL EXIT:1, inverted gui/xp/loot/sound/
+arrow legs each exited nonzero as required (job green; mode logs not in template
+upload list). Package **0.2.7, 183,279 B, sha256 `ca3f6165…a679`**, 261 entries;
+36 tests, clippy/fmt clean, builds ×2 byte-identical, check/fits EXIT:0.
+
+**Slice 12 (0.2.8, pin `7ec3f5b…`): four absolute facing slots replace the cycle.**
+Gate (`../_shared/evidence/elevatorid-guifidelity/guifidelity-gate.log`): upstream
+facing control is four absolute buttons (`FacingControllerWrapper.java`,
+`FacingButton.java` SetFacingPacket absolute), no cycle anywhere. Pure rules
+rewritten (`GuiSlot::FacingNorth/East/South/West`, absolute set, current-facing
+slot inactive/barrier) with hosted TDD red first (run 49548075376 ladder
+31 passed/5 failed on todo bodies). Hosted green run 49554162297 (gh-slice
+prepare/dispatch, template + branch-amended inverted mode legs): ladder 36 tests,
+e2e default PASS full line incl. per-slot parsed facings (north/west/east quoted),
+XP charge/refusal, arrow/gui counts; inverted `SELFTEST=gui/xp/loot/sound/arrow/1`
+each FAIL as required. Local PASS leg on pre-fmt bytes stands for vision
+(screenshots read back); hosted screenshots never upload (logs-only). Package
+**0.2.8, 183,565 B, sha256 `cc794054…c42d`**, 261 entries (built ×2 byte-identical
+direct tool calls after slot removal; check/fits EXIT:0). Camo/mobSpawn blocked
+rows stand for next pin.
+
+**Slice 13 (0.2.9, pin `7ec3f5b…`): XP amount slot cycle 1->5->10.** Gate corrects the
+brief premise (`../_shared/evidence/elevatorid-xpamount/xpamount-gate.log`): upstream
+amount is a config int (`Config.java:58-60`), no GUI slot exists; lands as the slice-11
+GUI-encoding deviation (slot 8 cycle, default 1). Hosted red run 49560511987
+(36 passed/2 failed) -> green run 49569823946 (gh-slice dispatch, manual HTTPS prepare
+fallback): 38 tests, cycle readbacks 1->5->10->1 quoted, amount-5 drain parsed exact
+(level 1/progress 0 -> level 0/progress 2, amount 5), refusal at amount 5,
+`SELFTEST=xpamt` FAIL naming observed balance; exported screenshots read-opened
+(glyph present 414/272px, absent 0px — vision agrees, PNGs deleted, hashes recorded).
+Package **0.2.9, 184,300 B, sha256 `45cb0b96…45c9`**, 261 entries (builds x2 identical,
+check/fits EXIT:0). Camo/mobSpawn blocked rows stand for next pin.
+
+**Slice 14 (0.2.10, pin `7ec3f5b…`): GUI switches persist in the server config file.**
+Gate (`../_shared/evidence/elevatorid-configfile/configfile-gate.log`): pin config
+system present (`register_configs` Server kind, `config_loading` text, `config_files`
+write-back); camo/mobSpawn short re-gate verdicts stand at the unchanged pin.
+`use_xp`/`xp_amount` persist to `elevatorid-server.toml` on every GUI flip and restore
+on world open; facing/hide-arrow persist as block states (proved by relaunch readback).
+Hosted red run 49581300498 (38/2) -> green run 49583644207 (backend=github): 40 tests,
+post-restart blockstate identical (facing=west, show_arrow=false), menu slots 7/8 =
+experience_bottle/gold_nugget, `SELFTEST=persist` FAIL naming observed slots; exported
+screenshots read-opened (vision agrees, PNGs deleted, hashes recorded). Package
+**0.2.10, 186,266 B, sha256 `db3e5e51…ca9`**, 261 entries (builds x2 identical,
+check/fits EXIT:0). Camo/mobSpawn blocked rows stand for next pin.
+
+**Slice 15 (0.2.11, pin `7ec3f5b…`): remaining config values encoded as switches.**
+Gate (`../_shared/evidence/elevatorid-configvalues/configvalues-gate.log`): sameColor /
+range / activationRange / precisionTarget all expressible as glue gates over the frozen
+planner (defaults preserve shipped behaviour; sameColor live default true deviates from
+upstream false per registry promise). Camo/mobSpawn short re-gates stand at the pin.
+Hosted red run 49592155248 (38/5) -> green run 49625096390 (backend=github): 43 tests,
+per-switch behaviour differentials parsed exact (colour y67/y70, range refuse/ride,
+activation refuse/ride, precision centred/kept), post-restart slots 9-12 readbacks,
+`SELFTEST=configvalues` FAIL naming observed y; exported screenshots read-opened
+(vision agrees, PNGs deleted, hashes recorded). Package **0.2.11, 188,457 B,
+sha256 `47ea629b…ada7`**, 261 entries (builds x2 identical, check/fits EXIT:0).
+Camo/mobSpawn blocked rows stand for next pin.
 The retired `.hnmod` ladder
 (`tools/horizon.py stage/check/test`) belongs to the
 previous format and is no longer run; its evidence is in

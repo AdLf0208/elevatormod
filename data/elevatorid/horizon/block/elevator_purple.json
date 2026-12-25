@@ -1,5 +1,6 @@
 {
   "template": "minecraft:stone",
+  "shapes_from_block_entity": true,
   "state_properties": {
     "facing": {
       "type": "enum",
@@ -26,6 +27,7 @@
     "hardness": 0.8,
     "explosion_resistance": 0.8,
     "requires_tool": false,
+    "occludes": false,
     "sounds": "minecraft:white_wool",
     "map_color": 24
   }

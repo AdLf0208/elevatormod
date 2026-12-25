@@ -85,18 +85,25 @@
 # elevator change. SELFTEST=loot rotates the expected id one colour on (white expects
 # orange) and must FAIL at the first colour. Creative is restored afterwards.
 #
+# 0.2.17 camo shape leg (c666da0: shapes_from_block_entity + BlockEntityRef::set_shapes):
+# a stone slab adopted on an elevator must publish the slab's outline and collision from
+# the elevator's block entity: the parsed `/elevatorid shape <pos>` readout, the standing
+# height (64.5 on the slab vs 65 on the full-cube control), a walkable step (0.5 <= step
+# height) where the cube blocks, and the same readout after a relaunch of the world.
+# SELFTEST=shape expects the full cube on the camo'd elevator and must FAIL.
+#
 set -euo pipefail
 
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 PORT=$CLONE/ports/elevatorid
 # The control client must speak the same protocol as GAME. The campaign pin's shared pair is
-# published at `ports/_shared/bin/horizon-7ec3f5b/` (`ports/tools/shared-bin.sh env`), so CTL
+# published at `ports/_shared/bin/horizon-c666da0/` (`ports/tools/shared-bin.sh env`), so CTL
 # defaults to its `horizon-ctl`; point CTL elsewhere only at a horizon-ctl built from the same
 # Horizon revision as GAME.
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-7ec3f5b/horizon-ctl}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-ee172b7/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
 CONTROL_GAME=${CONTROL_GAME:-}
-RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
+RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.4.1}}
 SOCK=${SOCK:-/tmp/opencode/elevatorid-e2e.sock}
 SELFTEST=${SELFTEST:-0}
 
@@ -251,7 +258,13 @@ y=$(feet_y); echo "blocked-target jump: y=$y"
 # proving the assertion is not vacuous.
 expected=70
 [ "$SELFTEST" = 1 ] && expected=64
-near "$y" "$expected" || fail "expected y=$expected (skipping the blocked 66), got $y"
+# The hosted workflow accepts an inverted leg only when its log carries the marker
+# "(selftest, must fail)" for SELFTEST=1 (or "(selftest: must fail)" for a family name).
+if [ "$SELFTEST" = 1 ]; then
+    near "$y" 64 || fail "expected y=64 (skipping the blocked 66), got $y (selftest, must fail)"
+else
+    near "$y" 70 || fail "expected y=70 (skipping the blocked 66), got $y"
+fi
 
 echo "== colour: a red landing at 66 is skipped, the white one at 69 is taken =="
 ctl command "execute in minecraft:the_end run setblock 0 67 0 minecraft:air"
@@ -271,6 +284,79 @@ ctl jump
 ctl wait 10
 y=$(feet_y); echo "all-red-above jump: y=$y"
 near "$y" 64 || fail "a jump landed on another colour's elevator (y=$y)"
+
+echo "== suffocation: the block's own rule decides skip vs ride =="
+# Gate (../_shared/evidence/elevatorid-suff-union/gate-camo-mobspawn.log,
+# scan.log): upstream isValidPos = !above.isSuffocating(...), and the pin's
+# per-block rule (horizon-client/src/mobs/suffocation.rs::bind, a port of
+# Blocks' registrations) is: farmland/dirt_path/mud/soul_sand ALWAYS; piston
+# iff retracted; mangrove_roots/moving_piston NEVER; glass, tinted glass,
+# stained glass, copper grates and leaves NEVER; shulker boxes iff closed;
+# every other block iff in #minecraft:causes_suffocation AND its collision
+# shape covers the cell (the union, not one box). The union question is closed
+# by measurement: no 26.3 shape is multi-box and covering, and the pin's
+# decomposition merges any covering union into the full box (scan.log: 0
+# mismatches over 30,157 states). So the cases below are the rules that
+# actually differ: farmland covers nothing yet always suffocates; glass,
+# leaves and chorus_flower (full shape, not in the tag) do not suffocate;
+# stairs and a slab neither cover nor suffocate; stone is the tagged covering
+# control. A ride lands above the 66 target (y=67, or 68 if the game ejects
+# the body from the covering non-suffocating block); a skip leaves 64 only if
+# nothing is above, but 69 is still there, so a skip reads y=70.
+# SELFTEST=suff inverts farmland (expects the ride) and must FAIL naming the
+# observed y.
+ctl command "execute in minecraft:the_end run setblock 0 66 0 elevatorid:elevator_white"
+ctl command "execute in minecraft:the_end run setblock 0 69 0 elevatorid:elevator_white"
+mark=""
+[ "$SELFTEST" = suff ] && mark=" (selftest: must fail)"
+suff_case() { # <label> <block-at-0-67-0> <ride|skip>
+    ctl command "execute in minecraft:the_end run setblock 0 67 0 $2" >/dev/null
+    ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+    ctl wait 5
+    placed=$(ctl block 0 67 0 | jq -r '.name // .state')
+    ctl jump
+    ctl wait 10
+    y=$(feet_y)
+    echo "suff $1: block67=$placed jump y=$y (expected $3)"
+    case "$3" in
+    ride) awk -v y="$y" 'BEGIN { exit !(y > 66.4 && y < 69.4) }' || fail "suff $1: expected a ride above the 66 target, got y=$y$mark" ;;
+    skip) near "$y" 70 || fail "suff $1: expected y=70 (skipped to the 69 target), got y=$y$mark" ;;
+    esac
+}
+suff_farmland=skip
+[ "$SELFTEST" = suff ] && suff_farmland=ride
+suff_case farmland minecraft:farmland "$suff_farmland"
+suff_case stone minecraft:stone skip
+suff_case glass minecraft:glass ride
+suff_case leaves minecraft:oak_leaves ride
+suff_case chorus_flower minecraft:chorus_flower ride
+suff_case stairs minecraft:oak_stairs ride
+suff_case slab "minecraft:oak_slab[type=bottom]" ride
+suff_case air minecraft:air ride
+echo "== suffocation origin: a covering cell above the origin aborts the ride =="
+# Player stands on a stone cell at y64 (feet 65); the origin scan finds the
+# elevator at 63 two cells below the feet, and the stone directly above that
+# origin suffocates it, so upstream returns no origin and no ride happens
+# (ElevatorHandler.java:81-83). Clearing the stone lands the player on the
+# 63 elevator itself and the same jump rides to 66: the pair is the
+# differential, and the abort leg's jump is unclipped (headroom above feet 65).
+ctl command "execute in minecraft:the_end run setblock 0 67 0 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 0 64 0 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s 0.5 65 0.5" >/dev/null
+ctl wait 10
+ctl jump
+ctl wait 10
+y=$(feet_y); echo "suff origin-abort stone above 63: y=$y (expected 65, landed back on the stone)"
+near "$y" 65 || fail "suff origin stone: expected y=65 (abort, no ride), got $y"
+ctl command "execute in minecraft:the_end run setblock 0 64 0 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s 0.5 65 0.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 10
+y=$(feet_y); echo "suff origin control air above 63: y=$y (expected 67, ride to 66)"
+near "$y" 67 || fail "suff origin air: expected y=67 (ride), got $y"
+ctl command "execute in minecraft:the_end run setblock 0 64 0 minecraft:air" >/dev/null
+ctl wait 5
 
 echo "== arrival view: a plain elevator keeps the view it arrived with =="
 ctl command "execute in minecraft:the_end run setblock 3 63 0 elevatorid:elevator_white"
@@ -359,14 +445,16 @@ for attempt in 1 2 3; do
         # Steady state (measured run 3: walking vx settles at 0.15321679... within 1e-4 by
         # poll 6; ctrl-sprint does not engage through ctl keys, which does not matter -- any
         # steady value is latency-invariant). Record it, keep running, and only jump at the
-        # column edge: polls land ~0.6-1.4 blocks apart, so x>=-0.35 puts the jump tick
-        # inside block 0 on most attempts (the other attempts retry, loudly).
+        # column edge: polls land ~0.3-1.4 blocks apart, and the three ctl calls before the
+        # sneak edge advance the player ~0.1-0.25 more, so x>=-0.10 puts the sneak tick
+        # inside block 0 across that latency range (a -0.35 trigger was measured to land at
+        # x=-0.095, block -1, on the slower Sengi runner; the other attempts retry, loudly).
         if awk -v v="$vx" -v p="$prev_vx" 'BEGIN { d = v - p; if (d < 0) d = -d; exit !(v > 0.14 && d < 0.001) }'; then
             cap_vx=$vx; cap_vz=$vz; steady=1
             echo "  steady capture oracle vx=$cap_vx vz=$cap_vz at x=$x"
         fi
         prev_vx=$vx
-        if [ "$steady" = 1 ] && awk -v x="$x" 'BEGIN { exit !(x >= -0.35) }'; then
+        if [ "$steady" = 1 ] && awk -v x="$x" 'BEGIN { exit !(x >= -0.10) }'; then
             echo "  sneak trigger at x=$x (capture vx=$cap_vx)"
             break
         fi
@@ -501,6 +589,72 @@ ctl command "execute in minecraft:the_end run gamemode creative @s" >/dev/null
 ctl command "clear @s"
 ctl wait 5
 
+echo "== fall distance: a mid-fall sneak ride lands without the interrupted fall's damage =="
+# Gate (../_shared/evidence/elevatorid-falldist/falldist-gate.log): upstream
+# TeleportPacket.java:90-91 zeroes the vertical velocity but (26.3 Entity
+# bytecode: no resetFallDistance anywhere in the teleport path) never resets
+# the fall distance, and the pin's teleport leaves it too — so a sneak ride
+# triggered mid-fall used to land on the target top still carrying the fall
+# the ride interrupted. The port resets fall distance on arrival; parsed
+# health (ctl status .player.health) proves it, and a plain-fall control on
+# stone below proves the readout can drop. SELFTEST=falldist expects the old
+# retained-fall health (13) and must FAIL naming the observed health.
+health_now() { ctl status | jq -r '.player.health'; }
+ctl command "execute in minecraft:the_end run gamemode survival @s" >/dev/null
+ctl wait 5
+h0=$(health_now); echo "fall-ride health before: $h0"
+awk -v h="$h0" 'BEGIN { exit !(h >= 19.5) }' || fail "expected full health before the fall ride, got $h0"
+ride_ok=false
+trigger_y=""
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run tp @s 0.5 80 0.5" >/dev/null
+    ctl wait 2
+    for _ in $(seq 1 80); do
+        st=$(ctl state)
+        y_try=$(echo "$st" | jq -r '.player.position[1]')
+        if awk -v y="$y_try" 'BEGIN { exit !(y <= 72 && y > 66.5) }'; then trigger_y=$y_try; break; fi
+        [ "$(echo "$st" | jq -r '.player.on_ground')" = true ] && break
+    done
+    if [ -z "$trigger_y" ]; then
+        echo "  fall attempt $attempt: never in the sneak window (last y=$y_try), retrying"
+        ctl command "execute in minecraft:the_end run effect give @s minecraft:instant_health 1 5 true" >/dev/null
+        ctl wait 10
+        h0=$(health_now)
+        continue
+    fi
+    echo "  fall attempt $attempt: sneak pressed mid-fall at y=$trigger_y"
+    ctl key shift down >/dev/null
+    ctl wait 5
+    ctl key shift up >/dev/null
+    ctl wait 15
+    y=$(feet_y); h1=$(health_now)
+    echo "  fall attempt $attempt: after ride y=$y health=$h1 (before=$h0)"
+    if near "$y" 64 || near "$y" 67; then ride_ok=true; break; fi
+    echo "  fall attempt $attempt: sneak never executed inside the column, retrying"
+    ctl command "execute in minecraft:the_end run effect give @s minecraft:instant_health 1 5 true" >/dev/null
+    ctl wait 10
+    h0=$(health_now)
+    trigger_y=""
+done
+[ "$ride_ok" = true ] || fail "no mid-fall sneak ride executed in 3 attempts (last y=$y health=$h1)"
+exp_h=20
+[ "$SELFTEST" = falldist ] && exp_h=13
+awk -v a="$h1" -v b="$exp_h" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d < 0.6) }' || fail "fall ride health: expected $exp_h, observed $h1 (before=$h0, sneak pressed at y=$trigger_y)"
+echo "== fall control: a plain fall onto stone takes damage (the health readout is live) =="
+ctl command "execute in minecraft:the_end run tp @s 8.5 80 0.5" >/dev/null
+ctl wait 2
+for _ in $(seq 1 80); do
+    [ "$(ctl state | jq -r '.player.on_ground')" = true ] && break
+    ctl wait 2 >/dev/null
+done
+ctl wait 10
+hc=$(health_now)
+echo "fall control: health after plain fall=$hc (ride health was $h1)"
+awk -v h="$hc" -v b="$h1" 'BEGIN { exit !(h < b - 0.5) }' || fail "plain-fall control took no damage (health $hc vs ride $h1): the health readout or fall damage is inert"
+ctl command "execute in minecraft:the_end run effect give @s minecraft:instant_health 1 5 true" >/dev/null
+ctl command "execute in minecraft:the_end run gamemode creative @s" >/dev/null
+ctl wait 5
+
 echo "== arrow overlay: directional+show_arrow draws the arrow on top, hidden shows none =="
 # Gate (evidence/elevatorid-arrowoverlay/arrow-gate.log): upstream appends the
 # standalone arrow model (one quad just above the block, rotated by facing) iff
@@ -580,22 +734,38 @@ ctl interact 10 66 -6 >/dev/null
 ctl wait 15
 screen_json=$(ctl screen)
 echo "  screen: $screen_json"
-case "$screen_json" in *"Elevator Options"*) ;; *) fail "the options menu did not open with its title (screen: $screen_json)" ;; esac
+# The mod menu is titled by its block (open_block_menu's display name), not by
+# the retired chest encoding's literal. SELFTEST=widget expects the old chest
+# title and must FAIL naming the observed screen.
+screen_name=$(printf '%s' "$screen_json" | jq -r '.screen')
+screen_title=$(printf '%s' "$screen_json" | jq -r '[.title[]?.text] | join("")')
+echo "  menu screen: screen=$screen_name title='$screen_title'"
+if [ "$SELFTEST" = widget ]; then
+    case "$screen_title" in
+        *"Elevator Options"*) ;;
+        *) fail "SELFTEST=widget: expected the chest encoding's title 'Elevator Options', observed screen '$screen_name' title '$screen_title' (selftest: must fail)" ;;
+    esac
+fi
+case "$screen_title" in *"White Elevator"*) ;; *) fail "the options menu did not open titled by its block (screen=$screen_name title='$screen_title')" ;; esac
 slot_item() { ctl screen | jq -r --argjson n "$1" '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[$n].item // "none"'; }
-s0=$(slot_item 0); s1=$(slot_item 1); s2=$(slot_item 2); s3=$(slot_item 3)
-echo "  menu slots[0..3]: $s0 $s1 $s2 $s3"
+s0=$(slot_item 0); s1=$(slot_item 1); s2=$(slot_item 2); s3=$(slot_item 3); s4=$(slot_item 4); s5=$(slot_item 5); s6=$(slot_item 6); s7=$(slot_item 7)
+echo "  menu slots[0..7]: $s0 $s1 $s2 $s3 $s4 $s5 $s6 $s7"
 [ "$s0" = "minecraft:compass" ] || fail "slot0 directional indicator is $s0, expected minecraft:compass"
 [ "$s1" = "minecraft:arrow" ] || fail "slot1 hide-arrow indicator is $s1, expected minecraft:arrow (shown)"
-[ "$s3" = "minecraft:barrier" ] || fail "slot3 reset-camo indicator is $s3, expected minecraft:barrier"
+[ "$s2" = "minecraft:red_dye" ] || fail "slot2 north indicator is $s2, expected minecraft:red_dye"
+[ "$s3" = "minecraft:barrier" ] || fail "slot3 east indicator is $s3, expected minecraft:barrier (current facing inactive)"
+[ "$s4" = "minecraft:green_dye" ] || fail "slot4 south indicator is $s4, expected minecraft:green_dye"
+[ "$s5" = "minecraft:blue_dye" ] || fail "slot5 west indicator is $s5, expected minecraft:blue_dye"
+[ "$s6" = "minecraft:barrier" ] || fail "slot6 reset-camo indicator is $s6, expected minecraft:barrier"
+[ "$s7" = "minecraft:stick" ] || fail "slot7 use-xp indicator is $s7, expected minecraft:stick (off)"
+s8=$(slot_item 8)
+[ "$s8" = "minecraft:iron_nugget" ] || fail "slot8 xp-amount indicator is $s8, expected minecraft:iron_nugget (amount 1)"
 hide_slot=$(ctl screen | jq -r '[.slots[] | select(.item == "minecraft:arrow")] | first | .slot // -1')
 [ "$hide_slot" != "-1" ] || fail "no arrow-item slot to click in the options menu"
 ctl click-slot "$hide_slot" >/dev/null
 ctl wait 15
 state=$(ctl block 10 66 -6 | jq -r '.state')
 echo "  after hide-arrow click: $state"
-if [ "$SELFTEST" = gui ]; then
-    case "$state" in *"show_arrow=true"*) ;; *) fail "SELFTEST: expected show_arrow=true after the flip click, observed $state" ;; esac
-fi
 case "$state" in *"show_arrow=false"*) ;; *) fail "the GUI flip did not hide the arrow: $state" ;; esac
 s1_after=$(slot_item 1)
 echo "  menu slot1 after flip: $s1_after"
@@ -629,9 +799,696 @@ ctl screenshot "$SHOTDIR/gui-arrow-back.png" >/dev/null
 back_px=$(arrow_pixels "$SHOTDIR/gui-arrow-back.png")
 echo "  gui-arrow-back screenshot: $SHOTDIR/gui-arrow-back.png dark_pixels=$back_px"
 [ "$back_px" -ge 100 ] || fail "the arrow did not return after the flip-back (dark_pixels=$back_px)"
+echo "== options GUI: widgets follow upstream's visibility (hidden on a plain elevator) =="
+# Gate (evidence/elevatorid-guiwidgets/gate.log): upstream shows the hide-arrow
+# checkbox and the four facing buttons only while directional
+# (ElevatorScreen.java:64-70); the chest-menu encoding shows them as slots.
+# A real click on the directional slot hides them (empty slots), clicks on the
+# hidden widgets change nothing, and turning directional back on shows them.
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+case "$state" in *directional=true*) ;; *) fail "the elevator is not directional before the visibility toggle: $state" ;; esac
+ctl click-slot 300 >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after the directional-off click: $state"
+if [ "$SELFTEST" = gui ]; then
+    vis_item=$(slot_item 1)
+    case "$state" in *directional=true*) ;; *) fail "SELFTEST=gui: expected directional=true with the hide-arrow widget shown after the toggle click, observed $state slot1=$vis_item (selftest: must fail)" ;; esac
+fi
+case "$state" in *directional=false*) ;; *) fail "the directional toggle did not clear directional: $state" ;; esac
+[ "$(slot_item 0)" = "minecraft:stick" ] || fail "slot0 is $(slot_item 0), expected minecraft:stick on a plain elevator"
+for i in 1 2 3 4 5; do
+    vis_item=$(slot_item $i)
+    echo "  plain menu slot$i: $vis_item"
+    [ "$vis_item" = "none" ] || fail "slot$i still shows $vis_item on a plain elevator (upstream hides the widget)"
+done
+before=$(ctl block 10 66 -6 | jq -r '.state')
+ctl click-slot 301 >/dev/null
+ctl click-slot 302 >/dev/null
+ctl wait 15
+after=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after clicking the hidden widgets: $after"
+[ "$before" = "$after" ] || fail "a hidden widget's slot changed the state: $before -> $after"
+ctl click-slot 300 >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+case "$state" in *directional=true*) ;; *) fail "the directional toggle did not restore directional: $state" ;; esac
+for i in 1 2 3 4 5; do
+    vis_item=$(slot_item $i)
+    [ "$vis_item" != "none" ] || fail "slot$i is empty after directional was turned back on"
+done
+ctl click-slot 304 >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after the south facing click: $state"
+case "$state" in *"facing=south"*) ;; *) fail "the south slot did not set facing=south: $state" ;; esac
+before=$(ctl block 10 66 -6 | jq -r '.state')
+ctl click-slot 306 >/dev/null
+ctl wait 15
+after=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after the reset-camo click: $after"
+[ "$before" = "$after" ] || fail "the inert reset-camo slot changed the state: $before -> $after"
+ctl screenshot "$SHOTDIR/gui-open.png" >/dev/null
+echo "  gui-open screenshot (the open options screen): $SHOTDIR/gui-open.png"
+ctl close >/dev/null
+ctl wait 5
+echo "== options GUI: four absolute facing slots set facing directly =="
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+click_facing() { # dye-item facing-name
+    local dye="$1" want="$2" slot_id st
+    slot_id=$(ctl screen | jq -r --arg i "$dye" '[.slots[] | select(.item == $i)] | first | .slot // -1')
+    [ "$slot_id" != "-1" ] || fail "no $dye slot to click for facing $want"
+    ctl click-slot "$slot_id" >/dev/null
+    ctl wait 15
+    st=$(ctl block 10 66 -6 | jq -r '.state')
+    echo "  after $want slot click: $st"
+    if [ "$SELFTEST" = gui ] && [ "$want" = north ]; then
+        case "$st" in *"facing=east"*) ;; *) fail "SELFTEST: expected facing=east after the north slot click, observed $st (selftest: must fail)" ;; esac
+    fi
+    case "$st" in *"facing=$want"*) ;; *) fail "the $want slot did not set facing=$want: $st" ;; esac
+}
+click_facing minecraft:red_dye north
+click_facing minecraft:blue_dye west
+click_facing minecraft:yellow_dye east
+ctl close >/dev/null
+ctl wait 5
 ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:air" >/dev/null
 ctl command "execute in minecraft:the_end run setblock 12 66 -6 minecraft:air" >/dev/null
 ctl wait 5
+
+echo "== widget set: the block entity's mod menu, a press arrives as menu_button_click =="
+# Gate (../_shared/evidence/elevatorid-widgets/gate.log): at ee172b7 a mod menu
+# opened by a block entity (PlayerRef::open_menu) dispatches the block's
+# screen/screen_draw/screen_click, the block entity's menu_button_valid/
+# menu_button and the menu type's MenuPart::menu_button_click. The press
+# counters ride data slots 0/1: menu_button increments slot 0, menu_button_click
+# slot 1, and the screen draws them in the press button's label, so a parsed
+# ctl ui label proves the whole client -> server -> client round trip.
+command_reply() { # command marker -> the newest chat line containing marker
+    local cmd="$1" want="$2" prev line i=0
+    prev=$(ctl messages 40 | jq -r '.chat[]' | grep -F "$want" | head -1 || true)
+    ctl chat "/$cmd" >/dev/null
+    while [ "$i" -lt 40 ]; do
+        i=$((i + 1))
+        ctl wait 2 >/dev/null
+        line=$(ctl messages 40 | jq -r '.chat[]' | grep -F "$want" | head -1 || true)
+        if [ -n "$line" ] && [ "$line" != "$prev" ]; then printf '%s\n' "$line"; return 0; fi
+    done
+    printf '%s\n' "$line"
+}
+ui_label() { ctl ui | jq -r '[.widgets[] | select((.label // "") | startswith("Press"))] | first | .label // "none"'; }
+ui_press_id() { ctl ui | jq -r '[.widgets[] | select((.label // "") | startswith("Press"))] | first | .id // ""'; }
+ui_widget_id() { ctl ui | jq -r --arg l "$1" '[.widgets[] | select((.label // "") == $l)] | first | .id // ""'; }
+ctl command "execute in minecraft:the_end run setblock 10 66 -6 elevatorid:elevator_white[directional=true,facing=east,show_arrow=true]" >/dev/null
+ctl wait 10
+ctl command "execute in minecraft:the_end run tp @s 10.5 68 -4.5" >/dev/null
+ctl wait 10
+ctl command "item replace entity @s hotbar.0 with minecraft:air" >/dev/null
+ctl select 1 >/dev/null
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+press=$(ui_label)
+echo "  press widget before: $press"
+[ "$press" = "Press 0/0" ] || fail "the press widget did not start at 0/0: $press"
+hide=$(ui_widget_id "Hide Arrow")
+[ -n "$hide" ] || fail "no Hide Arrow widget on the options screen"
+before_state=$(ctl block 10 66 -6 | jq -r '.state')
+ctl click "$hide" >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  after the Hide Arrow widget: $state"
+case "$state" in *"show_arrow=false"*) ;; *) fail "the Hide Arrow widget did not flip show_arrow: $before_state -> $state" ;; esac
+press=$(ui_label)
+echo "  press widget after one press: $press"
+[ "$press" = "Press 1/1" ] || fail "the press counters did not arrive as menu_button/menu_button_click: $press"
+ctl click "$hide" >/dev/null
+ctl wait 15
+state=$(ctl block 10 66 -6 | jq -r '.state')
+case "$state" in *"show_arrow=true"*) ;; *) fail "the second Hide Arrow widget press did not restore the arrow: $state" ;; esac
+press=$(ui_label)
+echo "  press widget after two presses: $press"
+[ "$press" = "Press 2/2" ] || fail "the second press did not count: $press"
+ctl click "$(ui_press_id)" >/dev/null
+ctl wait 15
+press=$(ui_label)
+echo "  press widget after the press button: $press"
+[ "$press" = "Press 3/3" ] || fail "the press button did not count: $press"
+ctl screenshot "$SHOTDIR/gui-widgets.png" >/dev/null
+echo "  gui-widgets screenshot (mod menu with Press 3/3): $SHOTDIR/gui-widgets.png"
+widget_line=$(command_reply "elevatorid widget 10 66 -6" "elevatorid widget 10 66 -6 =")
+echo "  server counters: $widget_line"
+case "$widget_line" in
+    *"elevatorid widget 10 66 -6 = button 3 click 3"*) ;;
+    *) fail "the saved counters do not read back 3/3: $widget_line" ;;
+esac
+ctl close >/dev/null
+ctl wait 5
+
+echo "== XP gate: GUI amount cycle 1->5->10->1, amount-5 ride charges 5 points, empty balance refuses =="
+# Gate (evidence/elevatorid-xpamount/xpamount-gate.log): upstream charges
+# XPPointsAmount points (config int, default 1) when useXP is on and the
+# rider is not creative, refusing with a red message when progress+level
+# cannot pay. Ours: GUI slot7 use-XP toggle + slot8 amount cycle (global,
+# defaults off/1 = upstream defaults; GUI encoding of the config values),
+# balance read via /elevatorid xp (level, progress points, amount).
+# SELFTEST=xp expects the level to stay 1 after the charged ride and must
+# FAIL naming the observed line. SELFTEST=xpamt expects progress 6 (a
+# one-point charge) after the amount-5 ride and must FAIL naming the
+# observed progress 2.
+xp_read() {
+    local prev="" line="" i=0
+    prev=$(ctl messages 40 | jq -r '.chat[]' | grep -F "elevatorid xp =" | head -1 || true)
+    ctl chat "/elevatorid xp" >/dev/null
+    while [ "$i" -lt 40 ]; do
+        ctl wait 2 >/dev/null
+        line=$(ctl messages 40 | jq -r '.chat[]' | grep -F "elevatorid xp =" | head -1 || true)
+        if [ "$line" != "$prev" ] && [ -n "$line" ]; then echo "$line"; return; fi
+        i=$((i + 1))
+    done
+    echo "$line"
+}
+expect_xp() { # total message
+    local line
+    line=$(xp_read)
+    echo "  xp read: $line"
+    case "$line" in
+        *"elevatorid xp = $1 ("*) ;;
+        *) fail "$2 (read '$line', expected total $1)" ;;
+    esac
+}
+ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 10 63 -6 elevatorid:elevator_white" >/dev/null
+ctl command "execute in minecraft:the_end run gamemode survival @s" >/dev/null
+ctl xp 1 >/dev/null
+ctl wait 15
+seed_line=$(xp_read)
+echo "  xp seed: $seed_line"
+seed_level=$(echo "$seed_line" | sed -n 's/.*level \([0-9][0-9]*\),.*/\1/p')
+[ "$seed_level" = 1 ] || fail "the seeded XP level did not read back as 1 (seed '$seed_line')"
+case "$seed_line" in *"amount 1"*) ;; *) fail "the seeded amount did not read back as 1 (seed '$seed_line')" ;; esac
+case "$seed_line" in *"progress 0"*) ;; *) fail "the seeded progress did not read back as 0 (seed '$seed_line')" ;; esac
+ctl command "execute in minecraft:the_end run tp @s 10.5 68 -4.5" >/dev/null
+ctl wait 10
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+echo "== XP amount slot: cycle 1->5->10->1 parsed readbacks, then select 5 =="
+amt_click() { # current-item expected-next-item label
+    local cur="$1" nxt="$2" id after
+    id=$(ctl screen | jq -r --arg i "$cur" '[.slots[] | select(.slot >= 300) | select(.item == $i)] | first | .slot // -1')
+    [ "$id" != "-1" ] || fail "no amount slot showing $cur to click ($3)"
+    ctl click-slot "$id" >/dev/null
+    ctl wait 15
+    after=$(ctl screen | jq -r '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[8].item // "none"')
+    echo "  xp amount after $3: slot8=$after (expected $nxt)"
+    [ "$after" = "$nxt" ] || fail "the amount cycle did not reach $nxt ($3): slot8=$after"
+}
+amt_click minecraft:iron_nugget minecraft:gold_nugget "1->5"
+amt_click minecraft:gold_nugget minecraft:emerald "5->10"
+amt_click minecraft:emerald minecraft:iron_nugget "10->1 wrap"
+amt_click minecraft:iron_nugget minecraft:gold_nugget "1->5 selected"
+slot4_item=$(ctl screen | jq -r '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[7].item // "none"')
+slot4_id=$(ctl screen | jq -r '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[7].slot // -1')
+echo "  GUI slot4 before: item=$slot4_item id=$slot4_id"
+[ "$slot4_item" = "minecraft:stick" ] || fail "slot4 use-XP indicator is $slot4_item, expected minecraft:stick (off)"
+ctl click-slot "$slot4_id" >/dev/null
+ctl wait 15
+slot4_after=$(ctl screen | jq -r '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[7].item // "none"')
+echo "  GUI slot4 after click: $slot4_after"
+[ "$slot4_after" = "minecraft:experience_bottle" ] || fail "the use-XP toggle did not switch on (slot4=$slot4_after)"
+ctl close >/dev/null
+ctl wait 5
+echo "== XP gate: a survival ride at amount 5 charges exactly five points =="
+s_base=$(teleport_heard); echo "sound baseline before xp ride: $s_base"
+ctl command "execute in minecraft:the_end run tp @s 10.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 10
+y=$(feet_y); echo "xp ride jump: y=$y"
+near "$y" 67 || fail "the XP-gated ride did not travel (y=$y, expected 67)"
+wait_sound_window "$s_base"
+assert_sound_delta "xp ride" "$s_base" 1
+# ctl xp seeds by level (total stays 0 at level 1 in this engine): level 1,
+# progress 0 at amount 5 drains to level 0, progress 2 (borrow 7 needed
+# points for level 0, pay 5) — parsed exactly below.
+expect_level() { # level message
+    local line lvl
+    line=$(xp_read)
+    lvl=$(echo "$line" | sed -n 's/.*level \([0-9][0-9]*\),.*/\1/p')
+    echo "  xp read: $line"
+    [ "$lvl" = "$1" ] || fail "$2 (read '$line', expected level $1)"
+}
+if [ "$SELFTEST" = xp ]; then
+    expect_level 1 "SELFTEST: expected the level to stay 1 after the ride"
+fi
+expect_level 0 "the charged ride did not deduct five points (level 1 -> 0)"
+expect_progress() { # progress-points message
+    local line pts
+    line=$(xp_read)
+    pts=$(echo "$line" | sed -n 's/.*progress \([0-9][0-9]*\).*/\1/p')
+    echo "  xp read: $line"
+    [ "$pts" = "$1" ] || fail "$2 (read '$line', expected progress $1)"
+}
+if [ "$SELFTEST" = xpamt ]; then
+    expect_progress 6 "SELFTEST=xpamt: expected progress 6 (one-point charge) after the amount-5 ride"
+fi
+expect_progress 2 "the amount-5 ride did not leave exactly 2 progress points"
+case "$(xp_read)" in *"amount 5"*) ;; *) fail "the selected amount did not read back as 5" ;; esac
+echo "== XP gate: an empty balance refuses the ride =="
+ctl xp -10 >/dev/null
+ctl wait 10
+expect_level 0 "the emptied balance did not read back as level 0"
+s_base=$(teleport_heard); echo "sound baseline before refused ride: $s_base"
+ctl command "execute in minecraft:the_end run tp @s 10.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "refused ride jump: y=$y"
+near "$y" 64 || fail "an unfunded ride travelled (y=$y, expected refusal at 64)"
+wait_sound_window "$s_base"
+assert_sound_delta "refused ride" "$s_base" 0
+expect_level 0 "the refused ride changed the level"
+expect_progress 0 "the refused ride changed the progress points"
+echo "  refusal messages tail: $(ctl messages 40 | jq -r '.chat[]' | grep -i 'enough XP' | head -1 || echo '(none captured)')"
+ctl command "execute in minecraft:the_end run gamemode creative @s" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 10 67 -5 minecraft:air" >/dev/null
+ctl wait 5
+
+echo "== config values: sameColor / range / activationRange / precisionTarget behaviour =="
+# Gate (evidence/elevatorid-configvalues/configvalues-gate.log): all four are
+# upstream server-config values GUI-encoded in slots 9-12 and persisted in
+# elevatorid-server.toml (defaults preserve shipped behaviour). Differentials
+# below flip one switch at a time on dedicated columns. SELFTEST=configvalues
+# inverts the range-refusal expectation and must FAIL naming the observed y.
+ctl command "execute in minecraft:the_end run fill 18 62 -8 22 62 -4 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 20 63 -6 elevatorid:elevator_white" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 20 66 -6 elevatorid:elevator_red" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 20 69 -6 elevatorid:elevator_white" >/dev/null
+switch_click() { # native-index expected-item-after label
+    local idx="$1" want="$2" id after
+    id=$(ctl screen | jq -r --argjson i "$idx" '[.slots[] | select(.slot >= 300)] | sort_by(.slot)[$i].slot // -1')
+    [ "$id" != "-1" ] || fail "no switch slot $idx to click ($3)"
+    ctl click-slot "$id" >/dev/null
+    ctl wait 15
+    after=$(slot_item "$idx")
+    echo "  switch slot$idx after $3: $after (expected $want)"
+    [ "$after" = "$want" ] || fail "switch slot$idx did not reach $want ($3): $after"
+}
+open_menu_at() { # x y z (elevator block) tp-left tp-top tp-front
+    ctl command "execute in minecraft:the_end run tp @s $4 $5 $6" >/dev/null
+    ctl wait 10
+    ctl look-at block "$1" "$2" "$3" >/dev/null
+    ctl wait 5
+    ctl interact "$1" "$2" "$3" >/dev/null
+    ctl wait 15
+}
+open_menu_at 20 63 -6 20.5 65 -5.5
+s9i=$(slot_item 9); s10i=$(slot_item 10); s11i=$(slot_item 11); s12i=$(slot_item 12)
+echo "  initial value slots 9-12: $s9i $s10i $s11i $s12i"
+[ "$s9i" = "minecraft:lime_dye" ] || fail "slot9 same-color initial is $s9i, expected minecraft:lime_dye (on)"
+[ "$s10i" = "minecraft:ender_pearl" ] || fail "slot10 range initial is $s10i, expected minecraft:ender_pearl (384)"
+[ "$s11i" = "minecraft:spyglass" ] || fail "slot11 precision initial is $s11i, expected minecraft:spyglass (on)"
+[ "$s12i" = "minecraft:beacon" ] || fail "slot12 activation initial is $s12i, expected minecraft:beacon (6)"
+echo "== sameColor OFF: the red elevator above takes the ride =="
+switch_click 9 minecraft:gray_dye "sameColor on->off"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 20.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "sameColor-off jump: y=$y"
+near "$y" 67 || fail "with sameColor off the ride did not land on the red elevator (y=$y, expected 67)"
+echo "== sameColor ON: the red elevator is skipped, the white one takes it =="
+open_menu_at 20 66 -6 20.5 68 -5.5
+switch_click 9 minecraft:lime_dye "sameColor off->on"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 20.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "sameColor-on jump: y=$y"
+near "$y" 70 || fail "with sameColor on the ride skipped the red elevator wrongly (y=$y, expected 70)"
+echo "== range=3: the six-block ride is refused; range=12 lets it through =="
+open_menu_at 20 69 -6 20.5 71 -5.5
+switch_click 10 minecraft:flint "range 384->3"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run setblock 20 66 -6 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s 20.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "range-3 jump: y=$y"
+if [ "$SELFTEST" = configvalues ]; then
+    near "$y" 70 || fail "SELFTEST=configvalues: expected y=70 (range ignored) after the range-3 jump, observed y=$y"
+fi
+near "$y" 64 || fail "the range-3 ride travelled beyond range (y=$y, expected refusal at 64)"
+open_menu_at 20 63 -6 20.5 65 -5.5
+switch_click 10 minecraft:iron_ingot "range 3->12"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 20.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "range-12 jump: y=$y"
+near "$y" 70 || fail "the range-12 ride did not travel (y=$y, expected 70)"
+echo "== activationRange: origin three below the feet needs activation > 3 =="
+ctl command "execute in minecraft:the_end run setblock 26 62 -6 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 26 61 -6 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 26 60 -6 elevatorid:elevator_white" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 26 66 -6 elevatorid:elevator_white" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s 26.5 63 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "activation-6 jump: y=$y"
+near "$y" 67 || fail "with activation 6 the buried-origin ride did not travel (y=$y, expected 67)"
+open_menu_at 26 66 -6 26.5 68 -5.5
+switch_click 12 minecraft:tripwire_hook "activation 6->1"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 26.5 63 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "activation-1 jump: y=$y"
+near "$y" 63 || fail "with activation 1 the buried-origin ride travelled (y=$y, expected refusal at 63)"
+open_menu_at 26 66 -6 26.5 68 -5.5
+switch_click 12 minecraft:lantern "activation 1->2"
+switch_click 12 minecraft:beacon "activation 2->6"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 26.5 63 -5.5" >/dev/null
+ctl wait 15
+ctl jump
+ctl wait 15
+y=$(feet_y); echo "activation-restored jump: y=$y"
+near "$y" 67 || fail "with activation restored to 6 the ride did not travel (y=$y, expected 67)"
+echo "== precisionTarget: centred landing vs kept x/z from an off-centre stand =="
+ctl command "execute in minecraft:the_end run tp @s 20.2 64 -5.8" >/dev/null
+ctl wait 20
+ctl jump
+ctl wait 15
+px=$(ctl state | jq -r '.player.position[0]'); pz=$(ctl state | jq -r '.player.position[2]'); y=$(feet_y)
+echo "precision-on jump: x=$px z=$pz y=$y"
+awk -v v="$px" 'BEGIN { d = v - 20.5; if (d < 0) d = -d; exit !(d < 0.08) }' || fail "precision on did not centre the landing x (x=$px, expected 20.5)"
+awk -v v="$pz" 'BEGIN { d = v + 5.5; if (d < 0) d = -d; exit !(d < 0.08) }' || fail "precision on did not centre the landing z (z=$pz, expected -5.5)"
+open_menu_at 20 69 -6 20.5 71 -5.5
+switch_click 11 minecraft:clock "precision on->off"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 20.2 64 -5.8" >/dev/null
+ctl wait 20
+ctl jump
+ctl wait 15
+px=$(ctl state | jq -r '.player.position[0]'); pz=$(ctl state | jq -r '.player.position[2]'); y=$(feet_y)
+echo "precision-off jump: x=$px z=$pz y=$y"
+awk -v v="$px" 'BEGIN { exit !(v >= 20.05 && v <= 20.4) }' || fail "precision off did not keep the player's x (x=$px, expected near 20.2, not centred 20.5)"
+awk -v v="$pz" 'BEGIN { exit !(v >= -5.95 && v <= -5.65) }' || fail "precision off did not keep the player's z (z=$pz, expected near -5.8, not centred -5.5)"
+open_menu_at 20 69 -6 20.5 71 -5.5
+switch_click 11 minecraft:spyglass "precision off->on"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 10.5 64 -5.5" >/dev/null
+ctl wait 10
+
+echo "== pitch switches: resetPitchNormal / resetPitchDirectional gate the landing pitch =="
+# Gate (evidence/elevatorid-pitch10/pitch-gate.log): upstream
+# TeleportPacket.java:75-77 levels pitch iff (directional &&
+# resetPitchDirectional) || (!directional && resetPitchNormal), defaults
+# Config.java:46-52 normal=false, directional=true. Ours: GUI slots 13/14
+# (clock=off/spyglass=on), persisted like the other switches. Differentials
+# below flip one switch at a time on a dedicated column (x=32) with
+# look 33 40 before each ride. SELFTEST=pitch expects the pitch to stay 40
+# after switching resetPitchNormal on and must FAIL naming observed pitch.
+ctl command "execute in minecraft:the_end run setblock 32 63 -6 elevatorid:elevator_white" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 32 66 -6 elevatorid:elevator_white[directional=false,facing=east]" >/dev/null
+ctl wait 10
+open_menu_at 32 66 -6 32.5 68 -5.5
+s13i=$(slot_item 13); s14i=$(slot_item 14)
+echo "  initial pitch slots 13/14: $s13i $s14i"
+[ "$s13i" = "minecraft:clock" ] || fail "slot13 resetPitchNormal initial is $s13i, expected minecraft:clock (off, upstream default)"
+[ "$s14i" = "minecraft:spyglass" ] || fail "slot14 resetPitchDirectional initial is $s14i, expected minecraft:spyglass (on, upstream default)"
+ctl close >/dev/null
+ctl wait 5
+echo "== pitch: plain landing with resetPitchNormal OFF keeps pitch 40 =="
+ctl command "execute in minecraft:the_end run tp @s 32.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl look 33 40
+ctl wait 5
+ctl jump
+ctl wait 15
+y=$(feet_y); a=$(yaw); p=$(pitch)
+echo "pitch normal-off jump: y=$y yaw=$a pitch=$p (expected pitch=40)"
+near "$y" 67 || fail "the pitch plain ride did not travel (y=$y, expected 67)"
+angle_near "$a" 33 || fail "the pitch plain ride turned the player (yaw=$a, expected 33)"
+near "$p" 40 || fail "with resetPitchNormal off the pitch was levelled (pitch=$p, expected 40 kept)"
+echo "== pitch: switch resetPitchNormal ON, plain landing levels pitch to 0 =="
+open_menu_at 32 66 -6 32.5 68 -5.5
+switch_click 13 minecraft:spyglass "resetPitchNormal off->on"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 32.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl look 33 40
+ctl wait 5
+ctl jump
+ctl wait 15
+y=$(feet_y); a=$(yaw); p=$(pitch)
+exp_pitch=0
+if [ "$SELFTEST" = pitch ]; then exp_pitch=40; fi
+echo "pitch normal-on jump: y=$y yaw=$a pitch=$p (expected pitch=$exp_pitch)"
+near "$y" 67 || fail "the pitch normal-on ride did not travel (y=$y, expected 67)"
+angle_near "$a" 33 || fail "the pitch normal-on ride turned the player (yaw=$a, expected 33 kept)"
+near "$p" "$exp_pitch" || fail "SELFTEST=pitch: expected pitch=$exp_pitch after a plain landing with resetPitchNormal on, observed pitch=$p"
+echo "== pitch: directional landing with resetPitchDirectional ON (default) turns and levels =="
+ctl command "execute in minecraft:the_end run setblock 32 66 -6 elevatorid:elevator_white[directional=true,facing=east]" >/dev/null
+ctl wait 10
+ctl command "execute in minecraft:the_end run tp @s 32.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl look 33 40
+ctl wait 5
+ctl jump
+ctl wait 15
+y=$(feet_y); a=$(yaw); p=$(pitch)
+echo "pitch directional-on jump: y=$y yaw=$a pitch=$p (expected yaw=270 pitch=0)"
+near "$y" 67 || fail "the pitch directional ride did not travel (y=$y, expected 67)"
+angle_near "$a" 270 || fail "the directional pitch ride did not turn to east (yaw=$a, expected 270)"
+near "$p" 0 || fail "with resetPitchDirectional on the pitch was not levelled (pitch=$p, expected 0)"
+echo "== pitch: switch resetPitchDirectional OFF, directional still turns but keeps pitch 40 =="
+open_menu_at 32 66 -6 32.5 68 -5.5
+switch_click 14 minecraft:clock "resetPitchDirectional on->off"
+ctl close >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run tp @s 32.5 64 -5.5" >/dev/null
+ctl wait 15
+ctl look 33 40
+ctl wait 5
+ctl jump
+ctl wait 15
+y=$(feet_y); a=$(yaw); p=$(pitch)
+echo "pitch directional-off jump: y=$y yaw=$a pitch=$p (expected yaw=270 pitch=40)"
+near "$y" 67 || fail "the pitch directional-off ride did not travel (y=$y, expected 67)"
+angle_near "$a" 270 || fail "the directional-off ride did not turn to east (yaw=$a, expected 270)"
+near "$p" 40 || fail "with resetPitchDirectional off the pitch was levelled (pitch=$p, expected 40 kept)"
+echo "  pitch switches left flipped (normal on, directional off) for the persistence readback below"
+ctl command "execute in minecraft:the_end run tp @s 10.5 64 -5.5" >/dev/null
+ctl wait 10
+
+echo "== config persistence: GUI switches survive a relaunch of the same world =="
+# Facing/hide-arrow ride in block state (world-persisted); use-XP + amount
+# ride in the mod's server config file (written on every GUI flip). Set
+# facing=west and show_arrow=false and amount=5 via the GUI, quit, relaunch
+# the SAME world, and read every switch back parsed.
+# SELFTEST=persist expects slot8 back at iron_nugget (amount 1) and must
+# FAIL naming the observed slot8 item.
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+click_facing minecraft:blue_dye west
+hide_id=$(ctl screen | jq -r '[.slots[] | select(.slot >= 300) | select(.item == "minecraft:arrow")] | first | .slot // -1')
+[ "$hide_id" != "-1" ] || fail "no hide-arrow slot showing minecraft:arrow to click"
+ctl click-slot "$hide_id" >/dev/null
+ctl wait 15
+st=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  pre-restart block: $st"
+case "$st" in *"facing=west"*) ;; *) fail "the west slot did not set facing=west before restart: $st" ;; esac
+case "$st" in *"show_arrow=false"*) ;; *) fail "the hide-arrow slot did not hide the arrow before restart: $st" ;; esac
+amt_click minecraft:gold_nugget minecraft:emerald "persist 5->10"
+amt_click minecraft:emerald minecraft:iron_nugget "persist 10->1"
+amt_click minecraft:iron_nugget minecraft:gold_nugget "persist 1->5"
+ctl close >/dev/null
+ctl wait 5
+echo "== relaunch the same world (ElevatorE2E) =="
+ctl quit >/dev/null 2>&1 || true
+rm -f "$SOCK"
+launch "$GAME" ElevatorE2E
+ctl command "execute in minecraft:the_end run tp @s 10.5 68 -5.5" >/dev/null
+ctl wait 15
+st=$(ctl block 10 66 -6 | jq -r '.state')
+echo "  post-restart block: $st"
+case "$st" in *"facing=west"*) ;; *) fail "facing did not persist as west across the relaunch: $st" ;; esac
+case "$st" in *"show_arrow=false"*) ;; *) fail "show_arrow did not persist as false across the relaunch: $st" ;; esac
+ctl look-at block 10 66 -6 >/dev/null
+ctl wait 5
+ctl interact 10 66 -6 >/dev/null
+ctl wait 15
+s7r=$(slot_item 7); s8r=$(slot_item 8)
+echo "  post-restart menu slots 7/8: $s7r $s8r"
+if [ "$SELFTEST" = persist ]; then
+    [ "$s8r" = "minecraft:iron_nugget" ] || fail "SELFTEST=persist: expected slot8 minecraft:iron_nugget (amount 1) after relaunch, observed slot8=$s8r slot7=$s7r"
+fi
+[ "$s7r" = "minecraft:experience_bottle" ] || fail "use_xp did not persist ON across the relaunch (slot7=$s7r)"
+[ "$s8r" = "minecraft:gold_nugget" ] || fail "xp_amount did not persist as 5 across the relaunch (slot8=$s8r)"
+s9r=$(slot_item 9); s10r=$(slot_item 10); s11r=$(slot_item 11); s12r=$(slot_item 12)
+echo "  post-restart menu slots 9-12: $s9r $s10r $s11r $s12r"
+[ "$s9r" = "minecraft:lime_dye" ] || fail "same_color did not persist ON across the relaunch (slot9=$s9r)"
+[ "$s10r" = "minecraft:iron_ingot" ] || fail "range did not persist as 12 across the relaunch (slot10=$s10r)"
+[ "$s11r" = "minecraft:spyglass" ] || fail "precision did not persist ON across the relaunch (slot11=$s11r)"
+[ "$s12r" = "minecraft:beacon" ] || fail "activation did not persist as 6 across the relaunch (slot12=$s12r)"
+s13r=$(slot_item 13); s14r=$(slot_item 14)
+echo "  post-restart menu slots 13/14: $s13r $s14r"
+[ "$s13r" = "minecraft:spyglass" ] || fail "reset_pitch_normal did not persist ON across the relaunch (slot13=$s13r)"
+[ "$s14r" = "minecraft:clock" ] || fail "reset_pitch_directional did not persist OFF across the relaunch (slot14=$s14r)"
+ctl close >/dev/null
+ctl wait 5
+
+echo "== camo shape: the elevator's block entity publishes the camo block's outline and collision =="
+# Gate (this slice's notes): upstream delegates collision/shape to the held camo
+# state (ElevatorBlockBase.java:113-218); at c666da0 a block whose content declares
+# shapes_from_block_entity gets its outline and collision from
+# BlockEntityRef::set_shapes (BlockEntityShapes, up to 64 boxes a list). A stone
+# slab camouflage must read as the slab's boxes, hold the player at the slab's top
+# (0.5) and be a walkable step (0.5 <= the step height), where the un-camouflaged
+# full cube holds at 1.0 and blocks the walk.
+# SELFTEST=shape expects the full-cube collision on the camo'd elevator and must FAIL.
+close() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d < 0.05) }'; }
+shape_line() { # x y z -> the port's parsed /elevatorid shape reply
+    local x=$1 y=$2 z=$3 line
+    ctl chat "/elevatorid shape $x $y $z" >/dev/null
+    for _ in $(seq 1 20); do
+        ctl wait 1 >/dev/null
+        line=$(ctl messages 60 | jq -r '.chat[]' | grep -F "elevatorid shape $x $y $z =" | tail -1 || true)
+        if [ -n "$line" ]; then printf '%s\n' "$line"; return 0; fi
+    done
+    printf '%s\n' "no elevatorid shape reply"
+}
+ctl command "execute in minecraft:the_end run fill 38 63 -2 46 63 2 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill 38 64 -2 46 66 2 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 40 64 0 elevatorid:elevator_white" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 44 64 0 elevatorid:elevator_white" >/dev/null
+ctl wait 10
+# A guaranteed hotbar position: the loot leg's give may land outside the hotbar.
+ctl command "item replace entity @s hotbar.0 with minecraft:stone_slab" >/dev/null || fail "could not put a stone slab in the hotbar"
+ctl select 1 >/dev/null || fail "could not select the stone slab"
+ctl command "execute in minecraft:the_end run tp @s 39.5 64 1.5" >/dev/null
+ctl wait 5
+ctl look-at block 40 64 0 >/dev/null
+ctl wait 5
+ctl interact 40 64 0 up >/dev/null || fail "the stone-slab click on the elevator did not complete"
+ctl wait 10
+camo=$(shape_line 40 64 0)
+echo "  camo'd elevator: $camo"
+want="collision [[0,0,0,1,0.5,1]] outline [[0,0,0,1,0.5,1]] outline_count 1"
+if [ "$SELFTEST" = shape ]; then want="collision [[0,0,0,1,1,1]]"; fi
+case "$camo" in *"$want"*) ;; *) fail "SELFTEST=shape: expected $want on the camo'd elevator, observed: $camo (selftest: must fail)" ;; esac
+plain=$(shape_line 44 64 0)
+echo "  plain elevator: $plain"
+case "$plain" in
+    *"collision [[0,0,0,1,1,1]] outline [[0,0,0,1,1,1]] outline_count 1"*) ;;
+    *) fail "the un-camouflaged elevator does not read as the full cube: $plain" ;;
+esac
+echo "== camo shape: standing holds at the slab's top (0.5), the cube's (1.0) =="
+ctl command "execute in minecraft:the_end run tp @s 40.5 66.5 0.5" >/dev/null
+ctl wait 30
+y=$(feet_y); echo "  camo'd top: feet=$y (expected 64.5)"
+close "$y" 64.5 || fail "standing on the camo'd elevator: feet $y, expected 64.5 (the slab's top)"
+ctl command "execute in minecraft:the_end run tp @s 44.5 66.5 0.5" >/dev/null
+ctl wait 30
+y=$(feet_y); echo "  plain top: feet=$y (expected 65)"
+close "$y" 65 || fail "standing on the un-camouflaged elevator: feet $y, expected 65 (the cube's top)"
+echo "== camo shape: the slab is a walkable step, the full cube is not =="
+ctl command "execute in minecraft:the_end run tp @s 38.5 64 0.5" >/dev/null
+ctl wait 10
+ctl look 270 0 >/dev/null
+ctl wait 2
+ctl move forward 0.5 || fail "the walk step did not run"
+ctl wait 5
+st=$(ctl state); px=$(jq -r '.player.position[0]' <<<"$st"); py=$(jq -r '.player.position[1]' <<<"$st")
+echo "  walked toward the slab: x=$px feet=$py"
+awk -v v="$px" 'BEGIN { exit !(v > 40.1) }' || fail "the player did not step onto the slab (x=$px, expected past 40)"
+awk -v v="$py" 'BEGIN { exit !(v > 64.3) }' || fail "the player did not stand on the slab after the step (feet=$py, expected about 64.5)"
+ctl command "execute in minecraft:the_end run tp @s 42.5 64 0.5" >/dev/null
+ctl wait 10
+ctl look 270 0 >/dev/null
+ctl wait 2
+ctl move forward 0.5 || fail "the walk step did not run"
+ctl wait 5
+st=$(ctl state); cx=$(jq -r '.player.position[0]' <<<"$st"); cy=$(jq -r '.player.position[1]' <<<"$st")
+echo "  walked toward the cube: x=$cx feet=$cy"
+awk -v v="$cx" 'BEGIN { exit !(v > 42.8) }' || fail "the player did not walk toward the cube (x=$cx, expected past 42.8)"
+awk -v v="$cx" 'BEGIN { exit !(v < 43.8) }' || fail "the player entered the full cube (x=$cx, expected blocked before 43.8)"
+awk -v v="$cy" 'BEGIN { exit !(v < 64.3) }' || fail "the player climbed the full cube (feet=$cy, expected 64)"
+echo "== camo shape: the saved camo state and its boxes survive a relaunch =="
+ctl quit >/dev/null 2>&1 || true
+rm -f "$SOCK"
+launch "$GAME" ElevatorE2E
+ctl command "execute in minecraft:the_end run tp @s 40.5 66 0.5" >/dev/null
+ctl wait 20
+reload=$(shape_line 40 64 0)
+echo "  post-relaunch camo'd elevator: $reload"
+case "$reload" in
+    *"collision [[0,0,0,1,0.5,1]] outline [[0,0,0,1,0.5,1]] outline_count 1"*) ;;
+    *) fail "the camo shapes did not survive save/reload: $reload" ;;
+esac
+y=$(feet_y); echo "  post-relaunch feet on the camo'd elevator: $y (expected 64.5)"
+close "$y" 64.5 || fail "the reloaded camo no longer holds the player at the slab top (feet $y)"
+
+
+echo "== template fidelity: the elevator is noOcclusion, so light passes it (upstream Properties.noOcclusion) =="
+# Gate (../_shared/evidence/elevatorid-occlusion/gate1.log): the carried jar's
+# ElevatorBlockBase.class constant pool carries `noOcclusion` (fresh strings read
+# of the jar, no decompiling). At c666da0 the content declaration expresses it:
+# BlockProperties.occludes=false -> can_occlude=false, solid_render=false and a
+# non-solid dampening (pin mod_content.rs override_gameplay; light.rs skips shape
+# occlusion for !can_occlude). A sealed stone corridor makes the elevator the only
+# path between a glowstone and the read cells: with the elevator the cell beyond it
+# reads 13 (glowstone 15 -> 14 inside the elevator -> 13 beyond), with stone 0.
+# SELFTEST=template keeps the opaque-template expectation (0/0) and must FAIL.
+tpl_light() { ctl light "$1" 80 10 "$1" 80 10 | jq -r '.block'; }
+ctl command "execute in minecraft:the_end run fill 19 79 9 27 81 11 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill 20 80 10 26 80 10 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 20 80 10 minecraft:glowstone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 21 80 10 elevatorid:elevator_white" >/dev/null
+ctl wait 15
+tpl_at=$(tpl_light 21); tpl_beyond=$(tpl_light 22)
+echo "template elevator: light at the elevator=$tpl_at beyond=$tpl_beyond (expected e and d)"
+if [ "$SELFTEST" = template ]; then
+    { [ "$tpl_at" = 0 ] && [ "$tpl_beyond" = 0 ]; } || fail "SELFTEST=template: expected the opaque-template read 0/0, observed at=$tpl_at beyond=$tpl_beyond (selftest: must fail)"
+else
+    [ "$tpl_at" = e ] || fail "light inside the elevator cell: expected e (14), got $tpl_at"
+    [ "$tpl_beyond" = d ] || fail "light beyond the elevator: expected d (13), got $tpl_beyond"
+fi
+ctl command "execute in minecraft:the_end run setblock 21 80 10 minecraft:stone" >/dev/null
+ctl wait 15
+tpl_at_stone=$(tpl_light 21); tpl_beyond_stone=$(tpl_light 22)
+echo "template stone differential: light at the stone=$tpl_at_stone beyond=$tpl_beyond_stone (expected 0 and 0)"
+[ "$tpl_at_stone" = 0 ] || fail "the stone cell stored light ($tpl_at_stone, expected 0)"
+[ "$tpl_beyond_stone" = 0 ] || fail "stone let light through ($tpl_beyond_stone, expected 0): the corridor is not sealed or the read is wrong"
 
 if [ -n "$CONTROL_GAME" ]; then
     [ -x "$CONTROL_GAME" ] || fail "missing control game: $CONTROL_GAME"
@@ -667,6 +1524,6 @@ ctl quit >/dev/null 2>&1 || true
 trap - EXIT
 sleep 1
 rm -rf "$SCRATCH" 2>/dev/null || true
-echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator, the directional arrow overlay draws on show_arrow=true and not on false (screenshots + pixel counts), and the options GUI flips show_arrow with parsed state/screenshot proof both ways"
+echo "PASS: jump 67, sneak 64, plain floor stayed, lone elevator stayed, blocked target skipped to 70, another colour's landing skipped and only a same-colour one taken, plain arrival kept the view and directional arrival turned to the facing with a level pitch, arrival kept the captured horizontal motion with the vertical stopped, teleport sound heard exactly once per ride and never on a plain floor (ctl status .heard), 16/16 recipes crafted and consumed their inputs, 16/16 loot tables drop their own elevator id x1 (survival pickaxe break, parsed ctl inventory) and stone drops cobblestone with no elevator, the directional arrow overlay draws on show_arrow=true and not on false (screenshots + pixel counts), and the options GUI flips show_arrow with parsed state/screenshot proof both ways, the XP amount cycle 1->5->10->1 sets the per-ride charge (the amount-5 ride drained exactly five points: level 1/progress 0 -> level 0/progress 2) an empty balance refuses, and the GUI switches (facing, hide-arrow, use-XP, amount) persist across a relaunch of the same world, and the sameColor/range/activationRange/precisionTarget switches gate rides exactly (parsed differentials), and the resetPitchNormal/resetPitchDirectional switches level the landing pitch per kind exactly (normal off keeps 40, normal on levels to 0, directional on turns to 270 and levels, directional off turns and keeps 40) and persist across a relaunch (slots 13/14 spyglass/clock), and a mid-fall sneak ride lands with no fall damage (parsed health unchanged; a plain fall onto stone in the same scene damages), and suffocation follows each block's own rule above a target (farmland always skips, stone is the tagged covering skip, glass/leaves/chorus_flower/stairs/slab/air ride; a covering cell above the origin aborts while air lets the ride run), and a stone-slab camouflage publishes the slab's outline/collision from the block entity (parsed readout, standing at 64.5 vs the cube's 65, a walkable step vs a blocked cube), survives a relaunch, and the block entity's mod menu routes widget presses as menu_button_click with parsed ctl ui counters Press 0/0 -> 1/1 -> 2/2 -> 3/3 and saved server counters button 3 click 3"
 [ -n "$CONTROL_GAME" ] && echo "PASS: differential on an unmodified game stayed at 64"
 echo "EXIT:0"
