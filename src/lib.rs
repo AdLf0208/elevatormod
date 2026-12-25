@@ -23,34 +23,150 @@
 //! | `player_tick` (31) → `player.rs` | dropped: it was the body-predicate fallback for the jump edge, which `player_jump` now reports exactly |
 //! | `tick` (4) → `tick.rs` | dropped: it was the window's raw Space edge, the same fallback on the client side |
 pub mod arrival;
+pub mod camo;
 pub mod runtime;
 pub mod support;
+pub mod widgets;
 
 use std::sync::Mutex;
 
 use mod_api::{
-    self, BlockPart, Flow, Hooks, HostSide, InteractionResult, MenuClickedEvent, MenuClosedEvent,
-    PlayerJumpEvent, PlayerToggleSneakEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    ServerHost, ServerTickEvent, UseItemOnEvent, UseWithoutItemEvent,
+    self, BlockEntityOnLoadEvent, BlockEntityPart, BlockPart, Command, CommandSource, Config,
+    ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent, ContainerClickEvent, Flow, Hooks,
+    HostSide, InteractionResult, MenuButtonClickEvent, MenuButtonEvent, MenuButtonValidEvent,
+    MenuPart, PlayerContainerCloseEvent, PlayerContainerOpenEvent, PlayerJumpEvent,
+    PlayerToggleSneakEvent, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
+    RegistrationContext, RightClickBlockEvent, RunModCommandEvent, ScreenClickEvent,
+    ScreenDrawEvent, ScreenEvent, ServerHost, ServerTickEvent, Text, UseItemOnEvent,
+    UseWithoutItemEvent,
 };
 
 use crate::support::Travel;
 
-/// The session's state: one travel queue for every player, alive as long as the mod is loaded.
+/// The session's state: one travel queue for every player, alive as long as the mod is loaded,
+/// plus the global use-XP gate (upstream's server config, toggled from the options GUI here).
 #[derive(Default)]
 struct Mod {
     travel: Mutex<Travel>,
+    switches: support::SwitchLocks,
+}
+
+impl Mod {
+    fn apply_config(&self, mod_id: &str, text: &str) {
+        if mod_id != "elevatorid" {
+            return;
+        }
+        self.switches.restore(arrival::parse_config(text));
+    }
 }
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
-    /// The click part on every elevator block: a right click opens its
-    /// options menu (upstream's `useItemOn` else-branch).
+    /// The click part on every elevator block (a right click adopts a held block
+    /// as camouflage, clears it while sneaking, or opens the options menu;
+    /// upstream's `useItemOn`), the 18-slot options container the block entity
+    /// opens as the mod menu `elevatorid:options`, the screen part that lays it
+    /// out and routes its widget presses, and the block entity that owns the
+    /// sixteen blocks and publishes the camouflage's outline and collision.
     fn register(&self, registrar: &mut dyn Registrar, _context: &RegistrationContext) {
         for dye in support::ELEVATOR_BLOCKS {
             let block = registrar.block_key(dye);
-            registrar.block_part(block, ElevatorClick);
+            registrar.block_part(
+                block,
+                ElevatorClick {
+                    switches: self.switches.clone(),
+                },
+            );
+            registrar.block_entity_part_on_block(block, ElevatorScreen);
+            registrar.block_container(&block, support::options_container());
+            registrar.block_container_keeps_contents(&block);
         }
+        // The elevator block entity: it owns all sixteen blocks (their content
+        // declares shapes_from_block_entity) and publishes a camouflage state's
+        // outline and collision from its saved data.
+        let kind = registrar
+            .block_entity_type(support::ELEVATOR_ENTITY)
+            .blocks(&support::ELEVATOR_BLOCKS)
+            .build();
+        let _ = registrar.block_entity_part(&kind, ElevatorCamo);
+        // The options menu's own Part: a widget press arrives here as
+        // `menu_button_click`, after the block entity's valid and button hooks.
+        registrar.menu_part(
+            support::MENU_ID,
+            ElevatorMenu {
+                switches: self.switches.clone(),
+            },
+        );
+    }
+
+    /// The mod's one server config (upstream's persisted `useXP` /
+    /// `XPPointsAmount`): the game writes the default text when the file is
+    /// missing and hands the text back on every world open.
+    fn register_configs(&self, _host: HostSide<'_>, event: &mut RegisterConfigsEvent<'_>) {
+        event.configs.push(Config::new(
+            "elevatorid",
+            ConfigKind::Server,
+            &arrival::config_text(&arrival::Switches::default()),
+        ));
+    }
+
+    /// A registered config was read: restore the global switches from its
+    /// text (ours only).
+    fn config_loading(&self, _host: HostSide<'_>, event: &mut ConfigLoadingEvent<'_>) {
+        self.apply_config(event.config.mod_id.as_str(), &event.config.text);
+    }
+
+    /// The config file changed on disk: re-apply its new text (ours only).
+    fn config_reloading(&self, _host: HostSide<'_>, event: &mut ConfigReloadingEvent<'_>) {
+        self.apply_config(event.config.mod_id.as_str(), &event.config.text);
+    }
+
+    /// `/elevatorid xp`: the caller's parsed XP balance (ctl state carries none).
+    /// `/elevatorid shape <pos>`: the outline and collision the game answers at a
+    /// position, for the harness.
+    /// `/elevatorid widget <pos>`: the menu widget counters saved on the block
+    /// entity, for the harness.
+    fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event.commands.push(Command::new("elevatorid xp"));
+        event
+            .commands
+            .push(Command::new("elevatorid shape <pos:block_pos>"));
+        event
+            .commands
+            .push(Command::new("elevatorid widget <pos:block_pos>"));
+    }
+
+    /// Answers the elevatorid commands for a player caller.
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        if event.cancelled {
+            return Flow::Continue;
+        }
+        if support::is_shape_command(&event.command.literals) {
+            return support::describe_shape(host, event);
+        }
+        if support::is_widget_command(&event.command.literals) {
+            return support::describe_widget(host, event);
+        }
+        if !support::is_xp_command(&event.command.literals) {
+            return Flow::Continue;
+        }
+        let line = match event.source {
+            CommandSource::Player { player, .. } => {
+                let amount = *self
+                    .switches
+                    .xp_amount
+                    .lock()
+                    .expect("the xp-amount lock is held for one read");
+                support::describe_xp(&*host, *player, amount)
+            }
+            _ => "elevatorid xp = player only".to_owned(),
+        };
+        let _ = host.commands().feedback(Text::literal(line));
+        Flow::Cancel
     }
 
     /// A sneaking click must still reach an elevator's part, or the game's
@@ -62,14 +178,32 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
-    /// An options-menu click: flip the bound elevator's toggle.
-    fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
-        support::on_menu_clicked(host, event);
+    /// A click in the block entity's options menu: flip the bound elevator's
+    /// toggle and take the click so the indicator item is never picked up.
+    fn container_click(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut ContainerClickEvent<'_>,
+    ) -> Flow {
+        support::on_container_click(host, event, &self.switches)
     }
 
-    /// An options-menu close: forget its binding.
-    fn menu_closed(&self, _host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
-        support::on_menu_closed(event);
+    /// The options menu opened: bind it to its player and seed its items.
+    fn player_container_open(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut PlayerContainerOpenEvent<'_>,
+    ) {
+        support::on_player_container_open(host, event, &self.switches);
+    }
+
+    /// The options menu closed: forget its binding.
+    fn player_container_close(
+        &self,
+        _host: &mut dyn ServerHost,
+        event: &mut PlayerContainerCloseEvent<'_>,
+    ) {
+        support::on_player_container_close(event);
     }
 
     /// A guest's accepted movement made the server jump them from the ground: the exact up edge.
@@ -88,13 +222,15 @@ impl Hooks for Mod {
 
     /// The end of a running server tick: read each queued player's column and ride it.
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
-        support::on_server_tick(&self.travel, host, event);
+        support::on_server_tick(&self.travel, &self.switches, host, event);
     }
 }
 
-/// The elevators' click part: a right click (item in hand or empty) opens the
-/// elevator's options menu.
-struct ElevatorClick;
+/// The elevators' click part: a click with a block adopts camouflage, anything
+/// else opens the options menu through the block entity, then fills its slots.
+struct ElevatorClick {
+    switches: support::SwitchLocks,
+}
 
 #[mod_api::horizon_part]
 impl BlockPart for ElevatorClick {
@@ -103,7 +239,7 @@ impl BlockPart for ElevatorClick {
         host: &mut dyn ServerHost,
         event: &mut UseItemOnEvent<'_>,
     ) -> Option<InteractionResult> {
-        support::open_elevator_menu(host, event.click)
+        support::elevator_click(host, event.click, &self.switches)
     }
 
     fn use_without_item(
@@ -111,6 +247,76 @@ impl BlockPart for ElevatorClick {
         host: &mut dyn ServerHost,
         event: &mut UseWithoutItemEvent<'_>,
     ) -> Option<InteractionResult> {
-        support::open_elevator_menu(host, event.click)
+        support::elevator_click(host, event.click, &self.switches)
+    }
+}
+
+/// The options menu's Part: a widget button press, after the block entity's
+/// `menu_button_valid` and `menu_button` hooks.
+struct ElevatorMenu {
+    switches: support::SwitchLocks,
+}
+
+#[mod_api::horizon_part]
+impl MenuPart for ElevatorMenu {
+    fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut MenuButtonClickEvent<'_>) {
+        support::on_menu_button_click(host, event, &self.switches);
+    }
+}
+
+/// The elevator block entity's part: on load it re-publishes the saved
+/// camouflage state's outline and collision over the block's declared cube,
+/// and it gates and hears the options menu's button presses.
+struct ElevatorCamo;
+
+#[mod_api::horizon_part]
+impl BlockPart for ElevatorCamo {}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for ElevatorCamo {
+    fn block_entity_on_load(&self, host: HostSide<'_>, event: &mut BlockEntityOnLoadEvent) {
+        support::on_elevator_load(host, event);
+    }
+
+    fn menu_button_valid(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut MenuButtonValidEvent<'_>,
+    ) -> Flow {
+        support::on_menu_button_valid(host, event)
+    }
+
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        support::on_menu_button(host, event);
+    }
+}
+
+/// The options screen's part, attached to every elevator block: it lays the
+/// menu out, draws its widget buttons and routes a press to a button id.
+struct ElevatorScreen;
+
+#[mod_api::horizon_part]
+impl BlockPart for ElevatorScreen {}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for ElevatorScreen {
+    fn screen(
+        &self,
+        host: &dyn mod_api::Host,
+        event: &mut ScreenEvent<'_>,
+    ) -> Option<mod_api::Screen> {
+        support::elevator_screen(host, event)
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        support::draw_options_screen(host, event);
+    }
+
+    fn screen_click(
+        &self,
+        host: &dyn mod_api::ClientHost,
+        event: &mut ScreenClickEvent<'_>,
+    ) -> Option<i32> {
+        support::click_options_screen(host, event)
     }
 }
