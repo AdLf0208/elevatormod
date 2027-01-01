@@ -32,13 +32,13 @@ use std::sync::Mutex;
 
 use mod_api::{
     self, BlockEntityOnLoadEvent, BlockEntityPart, BlockPart, Command, CommandSource, Config,
-    ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent, ContainerClickEvent, Flow, Hooks,
+    ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent, ContainerClickEvent, Flow, Hooks, Host,
     HostSide, InteractionResult, MenuButtonClickEvent, MenuButtonEvent, MenuButtonValidEvent,
-    MenuPart, PlayerContainerCloseEvent, PlayerContainerOpenEvent, PlayerJumpEvent,
-    PlayerToggleSneakEvent, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
-    RegistrationContext, RightClickBlockEvent, RunModCommandEvent, ScreenClickEvent,
-    ScreenDrawEvent, ScreenEvent, ServerHost, ServerTickEvent, Text, UseItemOnEvent,
-    UseWithoutItemEvent,
+    MenuContainer, MenuPart, MenuSlotPickupEvent, MenuSlotRulesEvent, PlayerContainerCloseEvent,
+    PlayerContainerOpenEvent, PlayerJumpEvent, PlayerToggleSneakEvent, RegisterCommandsEvent,
+    RegisterConfigsEvent, Registrar, RegistrationContext, RightClickBlockEvent, RunModCommandEvent,
+    ScreenClickEvent, ScreenDrawEvent, ScreenEvent, ServerHost, ServerTickEvent, Text,
+    UseItemOnEvent, UseWithoutItemEvent,
 };
 
 use crate::support::Travel;
@@ -261,6 +261,23 @@ struct ElevatorMenu {
 impl MenuPart for ElevatorMenu {
     fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut MenuButtonClickEvent<'_>) {
         support::on_menu_button_click(host, event, &self.switches);
+    }
+
+    /// The eighteen slots show the options as real items, so nothing may be put there: a
+    /// shift-click or a drag would leave a stack the next redraw overwrites. `container_click`
+    /// hears neither a click on the player's own slots nor a drag.
+    fn menu_slot_rules(&self, _host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container == MenuContainer::Main {
+            event.may_place = false;
+        }
+    }
+
+    /// Nor may they be taken: a double-click on a stack of the same item collects from every
+    /// slot of the menu, and the redraw puts the collected one back.
+    fn menu_slot_pickup(&self, _host: &dyn Host, event: &mut MenuSlotPickupEvent<'_>) {
+        if event.container == MenuContainer::Main {
+            event.may_pickup = false;
+        }
     }
 }
 
